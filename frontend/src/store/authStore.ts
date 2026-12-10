@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 
@@ -196,32 +196,30 @@ if (typeof window !== 'undefined') {
   syncAuthFromStorage();
 }
 
+function subscribeAuthHydration(callback: () => void) {
+  syncAuthFromStorage();
+  return useAuthStore.subscribe(() => {
+    callback();
+  });
+}
+
+function getAuthHydratedSnapshot(): boolean {
+  return useAuthStore.getState().isHydrated;
+}
+
+function getAuthHydratedServerSnapshot(): boolean {
+  return false;
+}
+
 /**
  * Reliable React hook for client-side authentication hydration.
  * Ensures initial SSR render does not cause hydration mismatches,
- * and guarantees hydration completes immediately upon mounting on the client (within 1 tick).
+ * and guarantees hydration completes immediately upon mounting on the client.
  */
 export function useIsAuthHydrated(): boolean {
-  const [isHydrated, setIsHydrated] = useState(false);
-
-  useEffect(() => {
-    // 1. Synchronously sync auth from current tab's sessionStorage
-    syncAuthFromStorage();
-
-    // 2. Mark as hydrated immediately on client mount
-    setIsHydrated(true);
-
-    // 3. Keep in sync with any subsequent store changes (e.g. login/logout)
-    const unsub = useAuthStore.subscribe((state) => {
-      if (state.isHydrated) {
-        setIsHydrated(true);
-      }
-    });
-
-    return () => {
-      unsub();
-    };
-  }, []);
-
-  return isHydrated;
+  return useSyncExternalStore(
+    subscribeAuthHydration,
+    getAuthHydratedSnapshot,
+    getAuthHydratedServerSnapshot
+  );
 }

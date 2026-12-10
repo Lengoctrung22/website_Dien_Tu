@@ -1,13 +1,13 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import Image from 'next/image';
 import Link from 'next/link';
 import useEmblaCarousel from 'embla-carousel-react';
 import Autoplay from 'embla-carousel-autoplay';
 import { ChevronLeft, ChevronRight, Zap, ArrowRight, Award } from 'lucide-react';
 import { fetchApi } from '@/lib/api';
 import { getBannerTheme } from '@/lib/bannerThemes';
+import SafeImage from '@/components/ui/SafeImage';
 import {
   useBlendedProductImage,
   getProductBlendStyles,
@@ -88,39 +88,16 @@ export const FALLBACK_HERO_SLIDES: HeroSlideItem[] = [
   },
 ];
 
-// Helper to determine if an image hostname requires unoptimized loading
-function shouldUnoptimize(src: string): boolean {
-  if (!src) return true;
-  if (src.startsWith('/') || src.startsWith('data:')) return true;
-  try {
-    const url = new URL(src);
-    if (url.hostname === 'images.unsplash.com' || url.hostname === 'via.placeholder.com') {
-      return false;
-    }
-    if ((url.hostname === 'localhost' || url.hostname === '127.0.0.1') && (url.port === '5000' || !url.port)) {
-      return false;
-    }
-    if (url.hostname === 'api.techgear.vn') {
-      return false;
-    }
-    return true;
-  } catch {
-    return true;
-  }
-}
-
 function HeroProductShowcase({
   slide,
   displaySrc,
   blendMode,
   isPriority,
-  accentColor,
 }: {
   slide: HeroSlideItem;
   displaySrc: string;
   blendMode: ImageBlendMode;
   isPriority: boolean;
-  accentColor: string;
 }) {
   const isCutout = blendMode === 'cutout';
   const isSoftbox = blendMode === 'softbox';
@@ -132,71 +109,41 @@ function HeroProductShowcase({
 
   return (
     <>
-      {/* Desktop/Tablet: dedicated 2/3 showcase blended seamlessly with slide backdrop */}
-      <div className="hidden md:flex md:w-[60%] lg:w-[62%] xl:w-[64%] h-full items-center justify-center p-4 sm:p-6 lg:p-8 relative isolate">
-        {/* Seamless Studio Lighting Stage (no opaque box or harsh vertical seam) */}
-        <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
-          {/* 1. Theme-colored ambient studio halo */}
-          <div
-            className="w-[86%] h-[82%] rounded-full blur-3xl opacity-50 transition-opacity duration-500"
-            style={{
-              background: `radial-gradient(ellipse at 52% 48%, ${accentColor}55 0%, ${accentColor}20 48%, transparent 76%)`,
-            }}
-          />
-
-          {/* 2. Soft central studio key-light behind product */}
-          <div
-            className="absolute w-[68%] h-[64%] rounded-full blur-2xl"
-            style={{
-              background: isCutout
-                ? 'radial-gradient(ellipse at 50% 48%, rgba(226, 232, 240, 0.22) 0%, rgba(148, 163, 184, 0.08) 50%, transparent 75%)'
-                : 'radial-gradient(ellipse at 50% 48%, rgba(255, 255, 255, 0.14) 0%, transparent 70%)',
-            }}
-          />
-
-          {/* 3. Grounded contact shadow ellipse beneath product */}
-          <div className="absolute bottom-7 lg:bottom-9 w-[58%] h-5 bg-black/80 rounded-[100%] blur-xl" />
-        </div>
-
-        <div className="relative w-full h-[300px] sm:h-[360px] md:h-[400px] lg:h-[440px] max-h-[88%] transition-transform duration-500 ease-out hover:scale-[1.03] flex items-center justify-center">
-          <Image
+      {/* Desktop/Tablet: clean product showcase aligned on the right */}
+      <div className="hidden md:flex md:w-[58%] lg:w-[60%] h-full items-center justify-center p-4 lg:p-6 relative">
+        <div className="relative w-full h-[300px] sm:h-[360px] md:h-[390px] lg:h-[420px] max-h-[88%] transition-transform duration-500 ease-out hover:scale-[1.02] flex items-center justify-center">
+          <SafeImage
             src={displaySrc || slide.image}
             alt={slide.title}
             fill
-            sizes="(max-width: 768px) 100vw, 64vw"
+            sizes="(max-width: 768px) 100vw, 60vw"
             priority={isPriority}
             unoptimized={true}
             className={`${
-              !isCutout
-                ? 'object-cover rounded-3xl'
-                : 'object-contain'
+              !isCutout ? 'object-cover rounded-xl' : 'object-contain'
             } object-center transition-all duration-500 ${
               isCutout
-                ? 'drop-shadow-[0_25px_45px_rgba(0,0,0,0.85)]'
-                : 'drop-shadow-[0_18px_36px_rgba(0,0,0,0.65)]'
+                ? 'drop-shadow-[0_20px_36px_rgba(0,0,0,0.7)]'
+                : 'drop-shadow-[0_14px_28px_rgba(0,0,0,0.55)]'
             }`}
             style={imageStyle}
           />
         </div>
       </div>
 
-      {/* Mobile: crisp product display in upper-right without colliding with typography */}
-      <div className="md:hidden absolute right-2 top-3 w-[42%] h-[135px] sm:w-[45%] sm:h-[155px] pointer-events-none flex items-center justify-center z-0 isolate">
-        <div
-          className="absolute inset-0 rounded-full blur-2xl opacity-45"
-          style={{
-            background: `radial-gradient(circle, ${accentColor}55 0%, transparent 72%)`,
-          }}
-        />
+      {/* Mobile: normal flow above copy so it never overlaps text or CTAs */}
+      <div className="md:hidden relative w-full h-[170px] sm:h-[200px] flex items-center justify-center shrink-0 pointer-events-none">
         <div className="relative w-full h-full">
-          <Image
+          <SafeImage
             src={displaySrc || slide.image}
             alt={slide.title}
             fill
-            sizes="42vw"
+            sizes="(max-width: 768px) 90vw, 50vw"
             priority={isPriority}
             unoptimized={true}
-            className="object-contain object-center drop-shadow-[0_12px_24px_rgba(0,0,0,0.8)]"
+            className={`${
+              !isCutout ? 'object-cover rounded-xl' : 'object-contain'
+            } object-center drop-shadow-[0_12px_24px_rgba(0,0,0,0.6)]`}
             style={imageStyle}
           />
         </div>
@@ -219,119 +166,112 @@ function HeroSlideCard({
   const accentColor = themeConfig?.accentColor || '#a855f7';
   const isCover = slide.imageFit === 'cover';
 
-  const { displaySrc, blendMode, hasLightBg } = useBlendedProductImage(
+  const { displaySrc, blendMode } = useBlendedProductImage(
     slide.image,
     Boolean(slide.removeWhiteBg)
   );
 
-  // Suppress blurred background image when image has a white/light studio box or cutout mode
-  // so it never washes out the dark banner into a muddy gray
-  const showAmbientPhotoBackdrop =
-    isCover || (!slide.removeWhiteBg && !hasLightBg && blendMode === 'scenic');
+  const HeadingTag = index === 0 ? 'h1' : 'h2';
 
   return (
-    <div className="relative flex-[0_0_100%] min-w-0 h-[380px] sm:h-[460px] md:h-[520px] bg-[#070b14] overflow-hidden">
-      {/* 1. Base Atmospheric Layer */}
+    <div className="relative flex-[0_0_100%] min-w-0 min-h-[470px] h-auto sm:min-h-[500px] md:h-[500px] bg-slate-950 overflow-hidden">
+      {/* 1. Background Layer (cover image only when isCover is enabled) */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        {showAmbientPhotoBackdrop && (
-          <Image
+        {isCover && (
+          <SafeImage
             src={slide.image}
             alt={slide.title}
             fill
             sizes="(max-width: 1280px) 100vw, 1280px"
             priority={index === 0}
-            unoptimized={shouldUnoptimize(slide.image)}
-            className={`object-cover object-center transition-all duration-700 ${
-              isCover
-                ? 'scale-100 opacity-85'
-                : 'scale-125 blur-3xl opacity-25 saturate-150 brightness-75'
-            }`}
+            className="object-cover object-center opacity-85"
           />
         )}
 
-        {/* Full-banner harmonious theme aura (replaces muddy white blur) */}
+        {/* Restrained directional theme tint */}
         <div
-          className="absolute inset-0 opacity-65"
+          className="absolute inset-0 opacity-25"
           style={{
-            background: `
-              radial-gradient(ellipse 65% 80% at 70% 50%, ${accentColor}30 0%, ${accentColor}10 45%, transparent 75%),
-              radial-gradient(ellipse 50% 60% at 15% 20%, ${accentColor}22 0%, transparent 65%)
-            `,
+            background: `radial-gradient(ellipse 65% 80% at 72% 48%, ${accentColor}40 0%, transparent 72%)`,
           }}
         />
       </div>
 
-      {/* 2. Dark text-protection scrim on the left, smoothly dissolving across the center */}
+      {/* 2. Dark text-protection scrim */}
       <div
         className={`hidden md:block absolute inset-0 pointer-events-none z-[1] ${
           isCover
-            ? 'bg-gradient-to-r from-[#070b14]/95 via-[#070b14]/75 via-[42%] to-[#070b14]/20'
-            : 'bg-gradient-to-r from-[#070b14] via-[#070b14]/88 via-[34%] to-transparent to-[65%]'
+            ? 'bg-gradient-to-r from-slate-950/95 via-slate-950/75 via-[42%] to-slate-950/20'
+            : 'bg-gradient-to-r from-slate-950 via-slate-950/88 via-[36%] to-transparent to-[68%]'
         }`}
       />
-      <div className="md:hidden absolute inset-0 bg-gradient-to-t from-[#070b14] via-[#070b14]/92 via-[52%] to-transparent to-[82%] pointer-events-none z-[1]" />
+      <div className="md:hidden absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/85 via-[55%] to-slate-950/30 pointer-events-none z-[1]" />
 
-      {/* 3. Theme accent gradient ABOVE the dark scrim so theme color is rich and visible */}
+      {/* 3. Subtle theme accent gradient */}
       <div
-        className={`absolute inset-y-0 left-0 w-full md:w-[55%] bg-gradient-to-r ${gradientClass} opacity-45 md:opacity-55 pointer-events-none z-[2] mix-blend-screen`}
+        className={`absolute inset-y-0 left-0 w-full md:w-[55%] bg-gradient-to-r ${gradientClass} opacity-25 md:opacity-35 pointer-events-none z-[2]`}
       />
 
-      {/* 4. Subtle studio floor vignette at bottom for telemetry indicator legibility */}
-      <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#050811]/90 via-[#050811]/40 to-transparent pointer-events-none z-[2]" />
+      {/* 4. Bottom vignette for dot indicator legibility */}
+      <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-transparent pointer-events-none z-[2]" />
 
-      {/* 5. Content & Product Showcase Layout (with safe horizontal padding so < > buttons never overlap text) */}
-      <div className="relative h-full max-w-7xl mx-auto px-6 sm:px-14 md:px-16 lg:px-20 z-10 text-white flex items-center">
+      {/* 5. Content & Product Showcase Layout (pb-16 reserves space above pagination dots) */}
+      <div className="relative h-full max-w-7xl mx-auto px-5 pt-6 pb-16 sm:px-14 md:px-16 lg:px-20 md:py-8 z-10 text-white flex items-center">
         <div
-          className={`w-full h-full flex flex-col md:flex-row items-center ${
-            isCover ? 'justify-start' : 'justify-between'
-          } gap-6 md:gap-8`}
+          className={`w-full h-full flex ${
+            isCover
+              ? 'flex-col justify-center'
+              : 'flex-col-reverse md:flex-row items-center justify-between'
+          } gap-4 md:gap-8`}
         >
-          {/* Left Column: Typography & Action Buttons */}
+          {/* Copy & Action Buttons */}
           <div
             className={`w-full ${
               isCover
                 ? 'max-w-2xl'
-                : 'max-w-[88%] sm:max-w-[80%] md:max-w-none md:w-[40%] lg:w-[38%] xl:w-[36%]'
-            } flex flex-col justify-end md:justify-center pt-24 sm:pt-28 md:pt-6 pb-6 sm:pb-8 space-y-2.5 sm:space-y-3.5 z-10`}
+                : 'md:w-[42%] lg:w-[40%] xl:w-[38%]'
+            } flex flex-col justify-center py-1 md:py-4 space-y-3 z-10`}
           >
-            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-              {slide.badge && (
-                <span
-                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-md text-[10px] sm:text-xs font-mono font-bold tracking-wider uppercase backdrop-blur-md border ${
-                    themeConfig
-                      ? `${themeConfig.badgeBg} ${themeConfig.badgeText} ${themeConfig.badgeBorder}`
-                      : 'bg-white/10 text-white border-white/20'
-                  }`}
-                >
-                  <Zap className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-current" />
-                  {slide.badge}
-                </span>
-              )}
-              {slide.tag && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-md text-[10px] sm:text-xs font-mono font-semibold bg-white/10 text-slate-200 backdrop-blur-md border hairline-border">
-                  <Award className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                  {slide.tag}
-                </span>
-              )}
-            </div>
+            {(slide.badge || slide.tag) && (
+              <div className="flex items-center gap-2 flex-wrap">
+                {slide.badge && (
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-sans font-semibold border ${
+                      themeConfig
+                        ? `${themeConfig.badgeBg} ${themeConfig.badgeText} ${themeConfig.badgeBorder}`
+                        : 'bg-white/10 text-white border-white/20'
+                    }`}
+                  >
+                    <Zap className="w-3.5 h-3.5 fill-current shrink-0" aria-hidden="true" />
+                    {slide.badge}
+                  </span>
+                )}
+                {slide.tag && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-sans font-medium bg-white/10 text-slate-100 border border-white/20">
+                    <Award className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    {slide.tag}
+                  </span>
+                )}
+              </div>
+            )}
 
-            <h1 className="text-xl sm:text-2xl md:text-2xl lg:text-3xl xl:text-4xl font-black tracking-tight leading-tight drop-shadow-md">
+            <HeadingTag className="text-xl sm:text-2xl lg:text-3xl xl:text-4xl font-sans font-bold tracking-tight leading-tight text-white">
               {slide.title}
-            </h1>
+            </HeadingTag>
 
             {slide.subtitle && (
-              <p className="text-xs sm:text-sm font-semibold text-slate-200/95 font-mono line-clamp-1">
+              <p className="text-sm font-sans font-medium text-slate-200 line-clamp-2 md:line-clamp-1">
                 {slide.subtitle}
               </p>
             )}
 
             {slide.desc && (
-              <p className="text-xs sm:text-sm text-slate-300/90 line-clamp-2 md:line-clamp-3 leading-relaxed">
+              <p className="text-sm font-sans text-slate-300 line-clamp-2 md:line-clamp-3 leading-relaxed">
                 {slide.desc}
               </p>
             )}
 
-            <div className="pt-1.5 sm:pt-2 flex items-center gap-2.5 sm:gap-3 flex-wrap">
+            <div className="pt-1.5 flex items-center gap-3 flex-wrap">
               <Link
                 href={(() => {
                   const raw = (slide.link || '').trim();
@@ -340,10 +280,10 @@ function HeroSlideCard({
                   }
                   return '/products';
                 })()}
-                className="inline-flex items-center gap-1.5 sm:gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-xl font-bold text-xs sm:text-sm bg-white text-slate-950 hover:bg-slate-100 shadow-lg surface-bevel active:translate-y-0.5 transition-all"
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg font-sans font-semibold text-sm bg-sky-400 hover:bg-sky-300 text-slate-950 shadow-sm transition-colors"
               >
                 <span>{slide.cta || 'Khám Phá Ngay'}</span>
-                <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
               </Link>
 
               {slide.showSecondaryBtn !== false && (
@@ -355,7 +295,7 @@ function HeroSlideCard({
                     }
                     return '/products';
                   })()}
-                  className="inline-flex items-center px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl font-semibold text-xs sm:text-sm bg-white/10 hover:bg-white/20 text-white backdrop-blur-md border hairline-border transition-colors"
+                  className="min-h-[44px] inline-flex items-center justify-center px-4 py-2.5 rounded-lg font-sans font-semibold text-sm bg-white/10 hover:bg-white/20 text-white border border-white/25 transition-colors"
                 >
                   {slide.secondaryCta || 'Xem tất cả sản phẩm'}
                 </Link>
@@ -363,14 +303,13 @@ function HeroSlideCard({
             </div>
           </div>
 
-          {/* Right Column: Dedicated Product Showcase for contain mode */}
+          {/* Product Showcase for contain mode */}
           {!isCover && (
             <HeroProductShowcase
               slide={slide}
               displaySrc={displaySrc}
               blendMode={blendMode}
               isPriority={index === 0}
-              accentColor={accentColor}
             />
           )}
         </div>
@@ -445,7 +384,7 @@ export default function HeroSlider() {
   }, [emblaApi, slides, isSingleSlide, autoplay]);
 
   return (
-    <div className="relative w-full overflow-hidden rounded-2xl group border hairline-border surface-bevel shadow-2xl bg-[#070b14]">
+    <div className="relative w-full overflow-hidden rounded-xl group border hairline-border shadow-md bg-slate-950">
       <div className="overflow-hidden" ref={emblaRef}>
         <div className="flex">
           {slides.map((slide, index) => {
@@ -455,46 +394,52 @@ export default function HeroSlider() {
         </div>
       </div>
 
-      {/* Navigation Arrows - Positioned safely outside text bounds */}
+      {/* Navigation Arrows */}
       {!isSingleSlide && (
         <>
           <button
+            type="button"
             onClick={scrollPrev}
-            className="hidden sm:flex absolute left-2.5 md:left-3.5 top-1/2 -translate-y-1/2 w-8 h-8 md:w-9 md:h-9 rounded-xl bg-slate-950/75 hover:bg-slate-900 text-white items-center justify-center backdrop-blur-md border hairline-border surface-bevel transition-all opacity-0 group-hover:opacity-100 z-20 hover:scale-105 shadow-lg"
-            aria-label="Previous slide"
+            className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-lg bg-slate-900/85 hover:bg-slate-900 text-white items-center justify-center border border-white/20 transition-opacity opacity-85 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 z-20 shadow-md"
+            aria-label="Banner trước"
           >
-            <ChevronLeft className="w-4 h-4 md:w-5 md:h-5" />
+            <ChevronLeft className="w-5 h-5" aria-hidden="true" />
           </button>
           <button
+            type="button"
             onClick={scrollNext}
-            className="hidden sm:flex absolute right-2.5 md:right-3.5 top-1/2 -translate-y-1/2 w-8 h-8 md:w-9 md:h-9 rounded-xl bg-slate-950/75 hover:bg-slate-900 text-white items-center justify-center backdrop-blur-md border hairline-border surface-bevel transition-all opacity-0 group-hover:opacity-100 z-20 hover:scale-105 shadow-lg"
-            aria-label="Next slide"
+            className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-lg bg-slate-900/85 hover:bg-slate-900 text-white items-center justify-center border border-white/20 transition-opacity opacity-85 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 z-20 shadow-md"
+            aria-label="Banner tiếp theo"
           >
-            <ChevronRight className="w-4 h-4 md:w-5 md:h-5" />
+            <ChevronRight className="w-5 h-5" aria-hidden="true" />
           </button>
         </>
       )}
 
-      {/* Sleek Hardware Slide Telemetry / Indicators - Only visible when more than 1 slide */}
+      {/* Clean Pagination Dots */}
       {!isSingleSlide && (
-        <div className="absolute bottom-4 sm:bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-slate-950/80 dark:bg-surface-card/85 backdrop-blur-md border hairline-border surface-bevel z-20 shadow-lg">
-          <div className="flex items-center gap-1.5">
-            {slides.map((_, index) => (
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1 z-20">
+          {slides.map((_, index) => {
+            const isCurrent = selectedIndex === index;
+            return (
               <button
                 key={index}
+                type="button"
                 onClick={() => scrollTo(index)}
-                className={`h-1.5 rounded-full transition-all duration-300 ${
-                  selectedIndex === index
-                    ? 'w-6 bg-signal-cyan shadow-sm shadow-cyan-400/50'
-                    : 'w-2 bg-white/30 hover:bg-white/60'
-                }`}
-                aria-label={`Go to slide ${index + 1}`}
-              />
-            ))}
-          </div>
-          <span className="text-[10px] font-mono tabular-nums text-slate-300 border-l hairline-border pl-2.5">
-            {String(selectedIndex + 1).padStart(2, '0')} / {String(slides.length).padStart(2, '0')}
-          </span>
+                className="p-2 flex items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                aria-label={`Chuyển đến slide ${index + 1}`}
+                aria-current={isCurrent ? 'true' : undefined}
+              >
+                <span
+                  className={`block h-2 rounded-full transition-all duration-300 ${
+                    isCurrent
+                      ? 'w-6 bg-sky-400'
+                      : 'w-2 bg-white/45 hover:bg-white/75'
+                  }`}
+                />
+              </button>
+            );
+          })}
         </div>
       )}
     </div>

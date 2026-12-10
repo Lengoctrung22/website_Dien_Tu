@@ -1,478 +1,637 @@
 'use client';
 
-import { useState, useEffect, Suspense } from 'react';
-import { useSearchParams } from 'next/navigation';
-import Link from 'next/link';
+import { useState, useEffect, useCallback, useRef, Suspense } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   Boxes,
-  Package,
   AlertTriangle,
   Search,
   PlusCircle,
   History,
-  CheckCircle2,
   X,
-  ArrowUpRight,
 } from 'lucide-react';
 import { fetchApi } from '@/lib/api';
-import { formatDate } from '@/lib/utils';
+import { formatDate, CATEGORIES_CONFIG } from '@/lib/utils';
+import { getAdminRoleInfo } from '@/lib/rbac';
 import { useAuthStore } from '@/store/authStore';
+import { useToast } from '@/components/ui/Toast';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 import AccessDenied from '@/components/admin/AccessDenied';
+import { ROLE_BADGE_STYLES, type InventoryLogItem, type InventoryProductItem } from '@/components/admin/dashboards/types';
 
-function InventoryContent({ initialLowStock }: { initialLowStock: boolean }) {
-  const { user } = useAuthStore();
-  const [products, setProducts] = useState<any[]>([]);
-  const [logs, setLogs] = useState<any[]>([]);
+function getCategoryLabel(slug: string): string {
+  const key = slug as keyof typeof CATEGORIES_CONFIG;
+  return CATEGORIES_CONFIG[key]?.label || slug;
+}
+
+function getReasonLabel(reason: string): string {
+  switch (reason) {
+    case 'restock':
+      return 'Nhập hàng thêm';
+    case 'manual_adjustment':
+      return 'Kiểm kê thủ công';
+    case 'order_deduction':
+      return 'Khách mua hàng';
+    default:
+      return 'Hủy đơn hoàn kho';
+  }
+}
+
+function InventoryContent() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const filterLowStock = searchParams.get('lowStock') === 'true';
+
+  const { user, hasPermission } = useAuthStore();
+  const { toast } = useToast();
+  const roleInfo = getAdminRoleInfo(user);
+  const badgeStyle = ROLE_BADGE_STYLES[roleInfo.id];
+  const canManageInventory = hasPermission('inventory');
+
+  const [products, setProducts] = useState<InventoryProductItem[]>([]);
+  const [logs, setLogs] = useState<InventoryLogItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [filterLowStock, setFilterLowStock] = useState(initialLowStock);
+  const [appliedSearch, setAppliedSearch] = useState('');
 
   // Stock Adjustment Modal
-  const [selectedProduct, setSelectedProduct] = useState<any | null>(null);
-  const [changeAmount, setChangeAmount] = useState<number>(10);
+  const [selectedProduct, setSelectedProduct] = useState<InventoryProductItem | null>(null);
+  const [changeAmountInput, setChangeAmountInput] = useState<string>('10');
   const [reason, setReason] = useState<'restock' | 'manual_adjustment'>('restock');
   const [note, setNote] = useState('');
+  const [validationError, setValidationError] = useState<string | null>(null);
   const [modalLoading, setModalLoading] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
 
-  const loadInventory = async () => {
-    setLoading(true);
+  const buildInventoryUrl = useCallback((lowOnly: boolean, searchQuery: string) => {
     const params = new URLSearchParams();
-    if (filterLowStock) params.set('lowStockOnly', 'true');
-    if (search.trim()) params.set('search', search.trim());
+    if (lowOnly) params.set('lowStockOnly', 'true');
+    if (searchQuery.trim()) params.set('search', searchQuery.trim());
+    return `/admin/inventory?${params.toString()}`;
+  }, []);
 
-    const res = await fetchApi(`/admin/inventory?${params.toString()}`);
-    if (res.success && res.data) {
-      setProducts(res.data.products || []);
-      setLogs(res.data.recentLogs || []);
+  const refreshInventory = useCallback(async () => {
+    if (!canManageInventory) return;
+    try {
+      const res = await fetchApi(buildInventoryUrl(filterLowStock, appliedSearch));
+      if (res.success && res.data) {
+        setProducts(res.data.products || []);
+        setLogs(res.data.recentLogs || []);
+      } else {
+        toast.error(res.message || 'Không thể tải danh sách tồn kho');
+      }
+    } catch {
+      toast.error('Lỗi kết nối khi tải danh sách tồn kho');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
-  };
+  }, [canManageInventory, filterLowStock, appliedSearch, buildInventoryUrl, toast]);
 
   useEffect(() => {
-    loadInventory();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterLowStock]);
+    if (!canManageInventory) return;
+    let active = true;
+
+    fetchApi(buildInventoryUrl(filterLowStock, appliedSearch))
+      .then((res) => {
+        if (!active) return;
+        if (res.success && res.data) {
+          setProducts(res.data.products || []);
+          setLogs(res.data.recentLogs || []);
+        } else {
+          toast.error(res.message || 'Không thể tải danh sách tồn kho');
+        }
+      })
+      .catch(() => {
+        if (active) {
+          toast.error('Lỗi kết nối khi tải danh sách tồn kho');
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [canManageInventory, filterLowStock, appliedSearch, buildInventoryUrl, toast]);
+
+  // Focus trap, Escape key & scroll lock for Stock Adjust Modal
+  useFocusTrap({
+    active: Boolean(selectedProduct),
+    containerRef: modalRef,
+    canEscape: !modalLoading,
+    onEscape: () => setSelectedProduct(null),
+  });
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    loadInventory();
+    const trimmed = search.trim();
+    if (trimmed === appliedSearch) {
+      setLoading(true);
+      refreshInventory();
+    } else {
+      setLoading(true);
+      setAppliedSearch(trimmed);
+    }
+  };
+
+  const handleToggleLowStock = () => {
+    const next = !filterLowStock;
+    const params = new URLSearchParams(searchParams.toString());
+    if (next) {
+      params.set('lowStock', 'true');
+    } else {
+      params.delete('lowStock');
+    }
+    const query = params.toString();
+    setLoading(true);
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   };
 
   const handleAdjustStock = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedProduct) return;
+
+    const trimmed = changeAmountInput.trim();
+    const parsedAmount = Number(trimmed);
+
+    if (!trimmed || Number.isNaN(parsedAmount) || !Number.isInteger(parsedAmount)) {
+      const msg = 'Vui lòng nhập số lượng là số nguyên hợp lệ.';
+      setValidationError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    if (parsedAmount === 0) {
+      const msg = 'Số lượng điều chỉnh phải khác 0.';
+      setValidationError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    if (selectedProduct.stock + parsedAmount < 0) {
+      const msg = `Tồn kho sau điều chỉnh không thể âm (hiện tại: ${selectedProduct.stock} chiếc${
+        selectedProduct.stock > 0 ? `, tối thiểu: -${selectedProduct.stock}` : ', không thể giảm thêm'
+      }).`;
+      setValidationError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    if (reason === 'restock' && parsedAmount <= 0) {
+      const msg = 'Hình thức nhập thêm hàng yêu cầu số lượng lớn hơn 0. Để giảm tồn kho, hãy chọn "Điều chỉnh kiểm kê kho".';
+      setValidationError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    setValidationError(null);
     setModalLoading(true);
 
     try {
       const res = await fetchApi(`/products/${selectedProduct._id}/stock`, {
         method: 'PATCH',
         body: JSON.stringify({
-          changeAmount: Number(changeAmount),
+          changeAmount: parsedAmount,
           reason,
           note: note.trim(),
         }),
       });
 
       if (res.success) {
-        setFeedback(`Đã cập nhật tồn kho cho "${selectedProduct.name}"!`);
+        toast.success(`Đã cập nhật tồn kho cho "${selectedProduct.name}"`);
         setSelectedProduct(null);
         setNote('');
-        loadInventory();
-        setTimeout(() => setFeedback(null), 3000);
+        setValidationError(null);
+        await refreshInventory();
       } else {
-        alert(res.message || 'Không thể cập nhật tồn kho');
+        toast.error(res.message || 'Không thể cập nhật tồn kho');
       }
     } catch {
-      alert('Không thể cập nhật tồn kho');
+      toast.error('Không thể cập nhật tồn kho');
+    } finally {
+      setModalLoading(false);
     }
-    setModalLoading(false);
   };
 
   const lowStockCount = products.filter((p) => p.stock < 5).length;
+  const parsedChange = Number(changeAmountInput.trim());
+  const hasValidNumericPreview =
+    changeAmountInput.trim() !== '' && !Number.isNaN(parsedChange) && Number.isInteger(parsedChange);
+
+  if (!canManageInventory) {
+    return <AccessDenied requiredPermission="inventory" />;
+  }
 
   return (
-    <div className="space-y-6 pb-10">
-      {/* 1. TOP HEADER BANNER */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-2xl bg-amber-500/10 border border-amber-500/25 surface-bevel">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-500/30">
-              Nhân Viên Kho (Warehouse)
+    <>
+    <div className="space-y-6 pb-10 font-sans">
+      {/* Compact Role-Aware Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-xl bg-surface-card hairline-border surface-bevel shadow-sm">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`px-2.5 py-0.5 rounded-md text-xs font-semibold border ${badgeStyle.bg} ${badgeStyle.text} ${badgeStyle.border}`}>
+              {roleInfo.badgeLabel}
             </span>
-            <span className="text-xs text-amber-700 dark:text-amber-300 font-medium">Quyền: Quản lý kho, nhập hàng (`inventory`)</span>
+            <span className="text-xs text-slate-600 dark:text-zinc-400 font-medium">
+              Quản lý kho hàng &amp; tồn kho
+            </span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight mt-1 flex items-center gap-2">
-            <Boxes className="w-7 h-7 text-amber-600 dark:text-amber-400" />
-            <span>Quản Lý Kho Hàng & Cảnh Báo Tồn Kho</span>
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-zinc-100 tracking-tight flex items-center gap-2.5">
+            <Boxes className="w-7 h-7 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+            <span>Quản lý kho hàng &amp; cảnh báo tồn kho</span>
           </h1>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 font-medium mt-1">
-            Xin chào <strong className="text-slate-900 dark:text-white">{user?.fullName || 'Nhân viên Kho'}</strong>. Theo dõi tồn kho thời gian thực, tự động cảnh báo &lt; 5 chiếc và bổ sung hàng hóa.
+          <p className="text-sm text-slate-600 dark:text-zinc-400">
+            Xin chào <strong className="text-slate-900 dark:text-zinc-100 font-semibold">{user?.fullName || roleInfo.name}</strong>. Theo dõi tồn kho thực tế, cảnh báo sản phẩm dưới 5 chiếc và cập nhật nhập kho.
           </p>
         </div>
       </div>
 
-      {/* 2. CÁC CHỨC NĂNG CHÍNH DÀNH CHO NHÂN VIÊN KHO */}
-      <div className="p-4 rounded-2xl bg-surface-card hairline-border surface-bevel shadow-sm space-y-3">
-        <div className="flex items-center justify-between border-b hairline-border pb-2.5">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-            <h2 className="text-xs font-mono uppercase font-bold text-slate-700 dark:text-slate-300 tracking-wider">
-              Chức Năng Chính - Nhân Viên Kho Hàng
-            </h2>
-          </div>
-          <span className="text-[11px] font-mono text-slate-500">Phân hệ nghiệp vụ kho</span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {/* Chức năng 1: Tổng quan kho hàng */}
-          <Link
-            href="/admin"
-            className="flex items-center justify-between p-3.5 rounded-xl border hairline-border bg-surface-subtle/30 dark:bg-surface-elevated/40 hover:bg-amber-500/10 hover:border-amber-500/30 transition-all group"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-600 dark:text-amber-400 group-hover:scale-105 transition-transform">
-                <Boxes className="w-4 h-4" />
-              </div>
-              <div>
-                <p className="text-xs font-bold text-slate-900 dark:text-white group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">
-                  Tổng Quan Kho Hàng (KPI)
-                </p>
-                <p className="text-[11px] text-slate-500 font-mono">Bảng điều khiển &amp; KPI</p>
-              </div>
-            </div>
-            <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-amber-500 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
-          </Link>
-
-          {/* Chức năng 2: Quản lý kho & kiểm kê */}
-          <div className="flex items-center justify-between p-3.5 rounded-xl border border-amber-500/40 bg-amber-500/10 shadow-xs">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-700 dark:text-amber-300">
-                <Package className="w-4 h-4" />
-              </div>
-              <div>
-                <p className="text-xs font-bold text-slate-900 dark:text-white">
-                  Quản Lý Kho &amp; Kiểm Kê
-                </p>
-                <p className="text-[11px] text-amber-700 dark:text-amber-300 font-mono font-bold">
-                  {products.length} SKU đang hiển thị
-                </p>
-              </div>
-            </div>
-            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-200">
-              Đang xem
-            </span>
-          </div>
-
-          {/* Chức năng 3: Cảnh báo tồn kho thấp */}
-          <button
-            type="button"
-            onClick={() => setFilterLowStock(!filterLowStock)}
-            className={`flex items-center justify-between p-3.5 rounded-xl border hairline-border transition-all text-left ${
-              filterLowStock
-                ? 'border-amber-500/40 bg-amber-500/15'
-                : 'bg-surface-subtle/30 dark:bg-surface-elevated/40 hover:bg-amber-500/10 hover:border-amber-500/30'
-            }`}
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-600 dark:text-rose-400">
-                <AlertTriangle className="w-4 h-4" />
-              </div>
-              <div>
-                <p className="text-xs font-bold text-slate-900 dark:text-white">
-                  Cảnh Báo Tồn Kho Thấp
-                </p>
-                <p className="text-[11px] text-rose-600 dark:text-rose-400 font-mono font-bold">
-                  {lowStockCount} SKU cần nhập (&lt; 5)
-                </p>
-              </div>
-            </div>
-            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300">
-              {filterLowStock ? 'Đang lọc' : 'Lọc ngay'}
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {feedback && (
-        <div className="p-3 rounded-lg bg-emerald-500/10 hairline-border border-emerald-500/20 text-emerald-700 dark:text-signal-emerald text-xs font-semibold flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 flex-shrink-0 text-emerald-600 dark:text-signal-emerald" />
-          <span>{feedback}</span>
-        </div>
-      )}
-
       {/* Low stock warning banner */}
       {lowStockCount > 0 && !filterLowStock && (
-        <div className="p-4 rounded-xl bg-amber-500/10 hairline-border border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-amber-500/15 text-amber-700 dark:text-signal-amber border border-amber-500/30 flex items-center justify-center flex-shrink-0">
-              <AlertTriangle className="w-5 h-5" />
+        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="w-10 h-10 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 flex items-center justify-center flex-shrink-0">
+              <AlertTriangle className="w-5 h-5" aria-hidden="true" />
             </div>
             <div>
-              <h3 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <span>Cảnh Báo Tồn Kho Thấp</span>
-                <span className="px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-800 dark:text-signal-amber font-mono text-[11px] tabular-nums font-bold border border-amber-500/30">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-zinc-100 flex flex-wrap items-center gap-2">
+                <span>Cảnh báo tồn kho thấp</span>
+                <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-800 dark:text-amber-300 font-mono tabular-nums text-xs font-semibold border border-amber-500/30">
                   {lowStockCount} sản phẩm &lt; 5 chiếc
                 </span>
-              </h3>
-              <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                Một số sản phẩm trong kho đang sắp hết hàng. Vui lòng kiểm tra và lên kế hoạch nhập thêm hàng để tránh gián đoạn bán hàng.
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-zinc-400 mt-0.5">
+                Một số sản phẩm trong kho đang sắp hết hàng. Vui lòng kiểm tra và nhập thêm hàng kịp thời.
               </p>
             </div>
           </div>
           <button
-            onClick={() => setFilterLowStock(true)}
-            className="px-3 py-1.5 rounded-lg bg-signal-amber text-slate-950 hover:bg-amber-400 font-mono font-bold text-xs transition-colors self-start sm:self-auto flex-shrink-0 shadow-sm"
+            type="button"
+            onClick={handleToggleLowStock}
+            className="min-h-[40px] px-3.5 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-white dark:bg-amber-400 dark:hover:bg-amber-300 dark:text-slate-950 font-sans font-semibold text-sm transition-colors self-start sm:self-auto flex-shrink-0 shadow-sm cursor-pointer"
           >
             Xem danh sách cần nhập
           </button>
         </div>
       )}
 
-      {/* Search & Stock Table */}
-      <div className="rounded-xl hairline-border surface-bevel bg-surface-card p-6 shadow-sm space-y-5">
-        <form onSubmit={handleSearchSubmit} className="flex gap-2 max-w-md">
-          <div className="relative flex-1">
-            <input
-              type="text"
-              placeholder="Tìm theo tên sản phẩm..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-8 pr-3 py-2 text-xs rounded-lg bg-surface-subtle/40 dark:bg-surface-elevated hairline-border text-slate-900 dark:text-white placeholder:text-slate-500 focus:outline-none focus:border-slate-500 dark:focus:border-signal-cyan"
-            />
-            <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-          </div>
+      {/* Search, Filter Toggle & Stock Table */}
+      <div className="rounded-xl hairline-border surface-bevel bg-surface-card p-4 sm:p-6 shadow-sm space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <form onSubmit={handleSearchSubmit} className="flex gap-2 w-full lg:max-w-md min-w-0">
+            <div className="relative flex-1 min-w-0">
+              <label htmlFor="inventory-search" className="sr-only">
+                Tìm kiếm sản phẩm theo tên
+              </label>
+              <input
+                id="inventory-search"
+                type="text"
+                placeholder="Tìm theo tên sản phẩm..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full min-h-[44px] pl-9 pr-3 py-2 text-sm rounded-lg bg-surface-elevated hairline-border text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+              />
+              <Search className="w-4 h-4 text-slate-600 dark:text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+            </div>
+            <button
+              type="submit"
+              className="min-h-[44px] px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 text-sm font-semibold transition-colors shadow-sm cursor-pointer shrink-0"
+            >
+              Tìm kiếm
+            </button>
+          </form>
+
           <button
-            type="submit"
-            className="px-3.5 py-2 rounded-lg bg-slate-100 dark:bg-surface-elevated text-slate-950 dark:text-white hairline-border border-slate-300 dark:border-white/10 hover:bg-slate-200 dark:hover:bg-surface-subtle text-xs font-mono font-bold transition-colors shadow-sm"
+            type="button"
+            onClick={handleToggleLowStock}
+            aria-pressed={filterLowStock}
+            className={`min-h-[40px] inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold border transition-colors self-start lg:self-auto shrink-0 cursor-pointer ${
+              filterLowStock
+                ? 'bg-amber-700 hover:bg-amber-800 text-white border-amber-700 dark:bg-amber-400 dark:hover:bg-amber-300 dark:text-slate-950 dark:border-amber-400 shadow-sm'
+                : 'bg-surface-elevated hover:bg-surface-subtle text-slate-700 dark:text-zinc-200 hairline-border'
+            }`}
           >
-            Tìm kiếm
+            <AlertTriangle className="w-4 h-4" aria-hidden="true" />
+            <span>{filterLowStock ? 'Đang lọc: Sắp hết (< 5)' : 'Sắp hết (< 5)'}</span>
           </button>
-        </form>
+        </div>
 
         {loading ? (
-          <div className="p-8 text-center text-xs text-slate-600 dark:text-slate-400 font-mono font-medium">Đang tải danh sách tồn kho...</div>
+          <div className="p-8 text-center text-sm text-slate-600 dark:text-zinc-400 font-medium">
+            Đang tải danh sách tồn kho...
+          </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b hairline-border text-slate-900 dark:text-slate-200 font-mono text-[11px] uppercase tracking-wider font-extrabold">
+          <div className="w-full overflow-x-auto">
+            <table className="w-full min-w-[760px] text-left text-sm">
+              <thead className="border-b hairline-border text-slate-600 dark:text-zinc-400 text-xs font-semibold">
                 <tr>
-                  <th className="pb-2.5 px-3">Tên Sản Phẩm</th>
-                  <th className="pb-2.5 px-3">Danh Mục</th>
-                  <th className="pb-2.5 px-3">Hãng</th>
-                  <th className="pb-2.5 px-3">Đã Bán</th>
-                  <th className="pb-2.5 px-3">Tồn Kho Hiện Tại</th>
-                  <th className="pb-2.5 px-3">Trạng Thái Cảnh Báo</th>
-                  <th className="pb-2.5 px-3 text-right">Thao Tác</th>
+                  <th className="pb-3 px-3">Tên sản phẩm</th>
+                  <th className="pb-3 px-3">Danh mục</th>
+                  <th className="pb-3 px-3">Hãng</th>
+                  <th className="pb-3 px-3">Đã bán</th>
+                  <th className="pb-3 px-3">Tồn kho hiện tại</th>
+                  <th className="pb-3 px-3">Trạng thái cảnh báo</th>
+                  <th className="pb-3 px-3 text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y hairline-border">
-                {products.map((p) => {
-                  const isLow = p.stock < 5;
-                  const isOut = p.stock <= 0;
-                  return (
-                    <tr key={p._id} className="hover:bg-surface-subtle/30 dark:hover:bg-surface-elevated/40 transition-colors">
-                      <td className="py-2.5 px-3 font-medium text-slate-900 dark:text-slate-100 max-w-xs truncate">
-                        {p.name}
-                      </td>
-                      <td className="py-2.5 px-3 uppercase text-slate-800 dark:text-slate-200 font-mono text-[11px] font-semibold">{p.category}</td>
-                      <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-slate-100">{p.brand}</td>
-                      <td className="py-2.5 px-3 font-medium text-slate-800 dark:text-slate-300 tabular-nums font-mono">{p.soldCount || 0}</td>
-                      <td className="py-2.5 px-3">
-                        <span className="text-sm font-bold text-slate-900 dark:text-white tabular-nums font-mono">
-                          {p.stock}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        {isOut ? (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase bg-rose-500/10 text-rose-700 dark:text-signal-rose border border-rose-500/20">
-                            Hết Hàng
+                {products.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-10 text-center text-sm text-slate-600 dark:text-zinc-400 font-medium">
+                      Không tìm thấy sản phẩm nào phù hợp với điều kiện lọc hiện tại.
+                    </td>
+                  </tr>
+                ) : (
+                  products.map((p) => {
+                    const isLow = p.stock < 5;
+                    const isOut = p.stock <= 0;
+                    return (
+                      <tr key={p._id} className="hover:bg-surface-subtle/30 dark:hover:bg-surface-elevated/40 transition-colors">
+                        <td className="py-3 px-3 font-medium text-slate-900 dark:text-zinc-100 max-w-xs truncate" title={p.name}>
+                          {p.name}
+                        </td>
+                        <td className="py-3 px-3 text-slate-700 dark:text-zinc-300">{getCategoryLabel(p.category)}</td>
+                        <td className="py-3 px-3 font-semibold text-slate-900 dark:text-zinc-100">{p.brand}</td>
+                        <td className="py-3 px-3 font-medium text-slate-700 dark:text-zinc-300 tabular-nums font-mono">{p.soldCount || 0}</td>
+                        <td className="py-3 px-3">
+                          <span className="text-sm font-bold text-slate-900 dark:text-zinc-100 tabular-nums font-mono">
+                            {p.stock}
                           </span>
-                        ) : isLow ? (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase bg-amber-500/10 text-amber-700 dark:text-signal-amber border border-amber-500/20 flex items-center gap-1 w-fit">
-                            <AlertTriangle className="w-3 h-3" />
-                            <span>Sắp Hết (&lt; 5)</span>
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase bg-emerald-500/10 text-emerald-700 dark:text-signal-emerald border border-emerald-500/20">
-                            Đầy Đủ Tồn
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 text-right">
-                        <button
-                          onClick={() => {
-                            setSelectedProduct(p);
-                            setChangeAmount(10);
-                            setReason('restock');
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-surface-elevated dark:hover:bg-surface-subtle text-slate-950 dark:text-white font-mono font-bold text-xs inline-flex items-center gap-1 border border-slate-300 dark:border-white/10 transition-colors shadow-sm"
-                        >
-                          <PlusCircle className="w-3.5 h-3.5 text-slate-950 dark:text-white" />
-                          <span>Nhập / Sửa Kho</span>
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
+                        </td>
+                        <td className="py-3 px-3">
+                          {isOut ? (
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-semibold bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20 whitespace-nowrap">
+                              Hết hàng
+                            </span>
+                          ) : isLow ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-amber-500/10 text-amber-800 dark:text-amber-400 border border-amber-500/20 whitespace-nowrap">
+                              <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Sắp hết (&lt; 5)</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 whitespace-nowrap">
+                              Đầy đủ tồn
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedProduct(p);
+                              setChangeAmountInput('10');
+                              setReason('restock');
+                              setNote('');
+                              setValidationError(null);
+                            }}
+                            className="min-h-[40px] px-3 py-2 rounded-lg bg-surface-elevated hover:bg-surface-subtle text-slate-900 dark:text-zinc-100 font-sans font-semibold text-xs whitespace-nowrap inline-flex items-center gap-1.5 border hairline-border transition-colors shadow-sm cursor-pointer"
+                          >
+                            <PlusCircle className="w-4 h-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                            <span>Nhập / Sửa kho</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
         )}
       </div>
 
-      {/* Row 2: Inventory Audit Log (Lịch sử nhập hàng & điều chỉnh tồn kho) */}
-      <div className="rounded-xl hairline-border surface-bevel bg-surface-card p-6 shadow-sm space-y-4">
+      {/* Inventory Audit Log */}
+      <div className="rounded-xl hairline-border surface-bevel bg-surface-card p-4 sm:p-6 shadow-sm space-y-4">
         <div className="flex items-center gap-2 pb-3 border-b hairline-border">
-          <History className="w-4 h-4 text-slate-900 dark:text-black" />
-          <h2 className="text-base font-black text-slate-900 dark:text-white">
-            Lịch Sử Nhập Hàng & Điều Chỉnh Tồn Kho Gần Đây
+          <History className="w-5 h-5 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+          <h2 className="text-base font-bold text-slate-900 dark:text-zinc-100">
+            Lịch sử nhập hàng &amp; điều chỉnh tồn kho gần đây
           </h2>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b hairline-border text-slate-900 dark:text-slate-200 uppercase font-mono font-extrabold text-[11px]">
+        <div className="w-full overflow-x-auto">
+          <table className="w-full min-w-[720px] text-left text-sm">
+            <thead className="border-b hairline-border text-slate-600 dark:text-zinc-400 text-xs font-semibold">
               <tr>
-                <th className="pb-2 px-3">Thời Gian</th>
-                <th className="pb-2 px-3">Sản Phẩm</th>
-                <th className="pb-2 px-3">Biến Động</th>
-                <th className="pb-2 px-3">Tồn Trước → Sau</th>
-                <th className="pb-2 px-3">Lý Do</th>
-                <th className="pb-2 px-3">Người Cập Nhật</th>
+                <th className="pb-2.5 px-3">Thời gian</th>
+                <th className="pb-2.5 px-3">Sản phẩm</th>
+                <th className="pb-2.5 px-3">Biến động</th>
+                <th className="pb-2.5 px-3">Tồn trước → sau</th>
+                <th className="pb-2.5 px-3">Lý do</th>
+                <th className="pb-2.5 px-3">Người cập nhật</th>
               </tr>
             </thead>
             <tbody className="divide-y hairline-border">
-              {logs.map((log) => (
-                <tr key={log._id} className="hover:bg-surface-subtle/30 dark:hover:bg-surface-elevated/40 transition-colors">
-                  <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400 font-mono text-[11px] tabular-nums font-medium">{formatDate(log.createdAt)}</td>
-                  <td className="py-2.5 px-3 font-medium text-slate-900 dark:text-slate-100 max-w-xs truncate">
-                    {log.productName}
+              {logs.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center text-sm text-slate-600 dark:text-zinc-400 font-medium">
+                    Chưa có lịch sử điều chỉnh tồn kho nào.
                   </td>
-                  <td className="py-2.5 px-3">
-                    <span
-                      className={`font-mono font-bold tabular-nums ${
-                        log.changeAmount > 0 ? 'text-emerald-700 dark:text-signal-emerald' : 'text-rose-700 dark:text-signal-rose'
-                      }`}
-                    >
-                      {log.changeAmount > 0 ? `+${log.changeAmount}` : log.changeAmount}
-                    </span>
-                  </td>
-                  <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400 font-mono text-[11px] tabular-nums font-medium">
-                    {log.previousStock} → <strong className="text-slate-900 dark:text-white font-bold">{log.newStock}</strong>
-                  </td>
-                  <td className="py-2.5 px-3">
-                    <span className="px-2 py-0.5 rounded-md bg-surface-subtle/50 dark:bg-surface-elevated hairline-border text-slate-700 dark:text-slate-300 font-mono text-[11px] font-medium">
-                      {log.reason === 'restock'
-                        ? 'Nhập hàng thêm'
-                        : log.reason === 'manual_adjustment'
-                        ? 'Kiểm kê thủ công'
-                        : log.reason === 'order_deduction'
-                        ? 'Khách mua hàng'
-                        : 'Hủy đơn hoàn kho'}
-                    </span>
-                    {log.note && <span className="text-[10px] text-slate-600 dark:text-slate-400 block mt-0.5 font-medium">{log.note}</span>}
-                  </td>
-                  <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400 font-mono text-[11px] font-medium">{log.updatedBy || 'System'}</td>
                 </tr>
-              ))}
+              ) : (
+                logs.map((log) => (
+                  <tr key={log._id} className="hover:bg-surface-subtle/30 dark:hover:bg-surface-elevated/40 transition-colors">
+                    <td className="py-2.5 px-3 text-slate-600 dark:text-zinc-400 font-mono text-xs tabular-nums whitespace-nowrap">
+                      {formatDate(log.createdAt)}
+                    </td>
+                    <td className="py-2.5 px-3 font-medium text-slate-900 dark:text-zinc-100 max-w-xs truncate" title={log.productName}>
+                      {log.productName}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <span
+                        className={`font-mono font-bold tabular-nums ${
+                          log.changeAmount > 0
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-rose-700 dark:text-rose-400'
+                        }`}
+                      >
+                        {log.changeAmount > 0 ? `+${log.changeAmount}` : log.changeAmount}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-600 dark:text-zinc-400 font-mono text-xs tabular-nums whitespace-nowrap">
+                      {log.previousStock ?? '-'} → <strong className="text-slate-900 dark:text-zinc-100 font-bold">{log.newStock ?? log.resultingStock ?? '-'}</strong>
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <span className="inline-block px-2 py-0.5 rounded-md bg-surface-elevated hairline-border text-slate-700 dark:text-zinc-300 text-xs font-medium">
+                        {getReasonLabel(log.reason)}
+                      </span>
+                      {log.note && (
+                        <span className="text-xs text-slate-600 dark:text-zinc-400 block mt-0.5">
+                          {log.note}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-600 dark:text-zinc-400 text-xs font-medium">
+                      {log.updatedBy || 'Hệ thống'}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
       </div>
+    </div>
 
-      {/* Adjust Stock Modal */}
-      {selectedProduct && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl bg-surface-card hairline-border surface-bevel p-6 space-y-4 shadow-2xl animate-in zoom-in-95">
-            <div className="flex items-center justify-between pb-3 border-b hairline-border">
-              <h3 className="font-black text-sm text-slate-900 dark:text-white">
-                Điều Chỉnh Tồn Kho
-              </h3>
-              <button
-                onClick={() => setSelectedProduct(null)}
-                className="p-1 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-surface-elevated transition-colors"
+    {/* Adjust Stock Modal */}
+    {selectedProduct && (
+      <div
+        className="fixed inset-0 z-50 !mt-0 font-sans bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+        role="presentation"
+        onClick={() => {
+          if (!modalLoading) setSelectedProduct(null);
+        }}
+      >
+        <div
+          ref={modalRef}
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="stock-adjust-modal-title"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-xl bg-surface-card hairline-border surface-bevel p-5 sm:p-6 space-y-4 shadow-2xl"
+        >
+          <div className="flex items-center justify-between pb-3 border-b hairline-border">
+            <h3 id="stock-adjust-modal-title" className="font-bold text-base text-slate-900 dark:text-zinc-100">
+              Điều chỉnh tồn kho
+            </h3>
+            <button
+              type="button"
+              onClick={() => {
+                if (!modalLoading) setSelectedProduct(null);
+              }}
+              aria-label="Đóng hộp thoại điều chỉnh tồn kho"
+              className="w-10 h-10 inline-flex items-center justify-center rounded-lg text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-surface-elevated transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="p-3 rounded-xl bg-surface-elevated/70 hairline-border space-y-1">
+            <p className="text-sm font-medium text-slate-600 dark:text-zinc-300">
+              Sản phẩm: <strong className="text-slate-900 dark:text-zinc-100">{selectedProduct.name}</strong>
+            </p>
+            <p className="text-xs text-slate-600 dark:text-zinc-400">
+              Tồn kho hiện tại:{' '}
+              <strong className="text-slate-900 dark:text-zinc-100 font-mono font-bold tabular-nums">
+                {selectedProduct.stock}
+              </strong>{' '}
+              chiếc
+            </p>
+          </div>
+
+          <form onSubmit={handleAdjustStock} noValidate className="space-y-4">
+            <div>
+              <label htmlFor="stock-reason" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200 mb-1.5">
+                Hình thức điều chỉnh
+              </label>
+              <select
+                id="stock-reason"
+                value={reason}
+                onChange={(e) => {
+                  setReason(e.target.value as 'restock' | 'manual_adjustment');
+                  setValidationError(null);
+                }}
+                className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-surface-elevated hairline-border text-sm text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-sky-500/50 font-medium"
               >
-                <X className="w-4 h-4" />
-              </button>
+                <option value="restock">Nhập thêm hàng mới vào kho (+)</option>
+                <option value="manual_adjustment">Điều chỉnh kiểm kê kho</option>
+              </select>
             </div>
 
-            <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
-              Sản phẩm: <strong className="text-slate-900 dark:text-white">{selectedProduct.name}</strong>
-            </p>
-            <p className="text-xs text-slate-600 dark:text-slate-400 font-medium">
-              Tồn kho hiện tại: <strong className="text-slate-950 dark:text-white font-mono font-bold tabular-nums">{selectedProduct.stock}</strong> chiếc
-            </p>
+            <div>
+              <label htmlFor="stock-amount" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200 mb-1.5">
+                {reason === 'manual_adjustment'
+                  ? 'Số lượng thay đổi (dương là cộng thêm, âm là trừ đi)'
+                  : 'Số lượng nhập thêm (+ chiếc)'}
+              </label>
+              <input
+                id="stock-amount"
+                type="number"
+                required
+                step={1}
+                min={reason === 'manual_adjustment' ? (selectedProduct.stock > 0 ? -selectedProduct.stock : 0) : 1}
+                value={changeAmountInput}
+                onChange={(e) => {
+                  setChangeAmountInput(e.target.value);
+                  if (validationError) setValidationError(null);
+                }}
+                className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-surface-elevated hairline-border font-mono font-bold tabular-nums text-sm text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+              />
+              {hasValidNumericPreview && (
+                <p className="text-xs text-slate-600 dark:text-zinc-400 mt-1.5">
+                  Tồn kho mới dự kiến:{' '}
+                  <strong
+                    className={`font-mono tabular-nums font-bold ${
+                      selectedProduct.stock + parsedChange < 0
+                        ? 'text-rose-700 dark:text-rose-400'
+                        : 'text-emerald-700 dark:text-emerald-400'
+                    }`}
+                  >
+                    {selectedProduct.stock + parsedChange} chiếc
+                  </strong>
+                  {selectedProduct.stock + parsedChange < 0 && (
+                    <span className="ml-1.5 text-rose-700 dark:text-rose-400 font-medium">
+                      (Không hợp lệ: tồn kho không được âm)
+                    </span>
+                  )}
+                </p>
+              )}
+            </div>
 
-            <form onSubmit={handleAdjustStock} className="space-y-3.5 text-xs">
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Hình thức điều chỉnh
-                </label>
-                <select
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value as any)}
-                  className="w-full px-3 py-2 rounded-lg bg-surface-subtle/50 dark:bg-surface-elevated hairline-border text-slate-900 dark:text-white focus:outline-none focus:border-slate-500 dark:focus:border-signal-cyan font-medium"
-                >
-                  <option value="restock">Nhập thêm hàng mới vào kho (+)</option>
-                  <option value="manual_adjustment">Điều chỉnh kiểm kê kho</option>
-                </select>
-              </div>
+            <div>
+              <label htmlFor="stock-note" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200 mb-1.5">
+                Ghi chú nội bộ
+              </label>
+              <input
+                id="stock-note"
+                type="text"
+                placeholder="Ví dụ: Nhập lô hàng tháng 9, PO-1029..."
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-surface-elevated hairline-border text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+              />
+            </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Số lượng thay đổi (dương là cộng thêm, âm là trừ đi)
-                </label>
-                <input
-                  type="number"
-                  required
-                  value={changeAmount}
-                  onChange={(e) => setChangeAmount(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-lg bg-surface-subtle/50 dark:bg-surface-elevated hairline-border font-mono font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none focus:border-slate-500 dark:focus:border-signal-cyan"
-                />
-              </div>
+            {validationError && (
+              <p
+                role="alert"
+                className="text-xs font-semibold text-rose-700 dark:text-rose-400 bg-rose-500/10 border border-rose-500/25 rounded-lg px-3 py-2"
+              >
+                {validationError}
+              </p>
+            )}
 
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Ghi chú nội bộ
-                </label>
-                <input
-                  type="text"
-                  placeholder="Ví dụ: Nhập lô hàng tháng 9, PO-1029..."
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-surface-subtle/50 dark:bg-surface-elevated hairline-border text-slate-900 dark:text-white placeholder:text-slate-500 focus:outline-none focus:border-slate-500 dark:focus:border-signal-cyan"
-                />
-              </div>
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setSelectedProduct(null)}
-                  className="flex-1 py-2 rounded-lg hairline-border bg-surface-subtle/30 dark:bg-surface-elevated font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={modalLoading}
-                  className="flex-1 py-2 rounded-lg bg-slate-900 text-white dark:bg-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-slate-100 font-bold transition-all disabled:opacity-50 shadow-sm"
-                >
-                  {modalLoading ? 'Đang lưu...' : 'Xác Nhận Lưu'}
-                </button>
-              </div>
-            </form>
-          </div>
+            <div className="flex gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={modalLoading}
+                onClick={() => setSelectedProduct(null)}
+                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-lg hairline-border bg-surface-elevated hover:bg-surface-subtle text-sm font-semibold text-slate-700 dark:text-zinc-200 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={modalLoading}
+                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 text-sm font-semibold transition-colors disabled:opacity-50 shadow-sm cursor-pointer"
+              >
+                {modalLoading ? 'Đang lưu...' : 'Xác nhận lưu'}
+              </button>
+            </div>
+          </form>
         </div>
-      )}
-    </div>
+      </div>
+    )}
+    </>
   );
 }
 
 function InventoryContainer() {
-  const searchParams = useSearchParams();
-  const lowStockParam = searchParams.get('lowStock') === 'true';
-  return <InventoryContent key={String(lowStockParam)} initialLowStock={lowStockParam} />;
+  return <InventoryContent />;
 }
 
 export default function InventoryPage() {
@@ -483,7 +642,13 @@ export default function InventoryPage() {
   }
 
   return (
-    <Suspense fallback={<div className="p-8 text-center text-xs font-mono font-medium text-slate-600 dark:text-slate-400">Đang tải kho hàng...</div>}>
+    <Suspense
+      fallback={
+        <div className="p-8 text-center text-sm font-sans font-medium text-slate-600 dark:text-zinc-400">
+          Đang tải kho hàng...
+        </div>
+      }
+    >
       <InventoryContainer />
     </Suspense>
   );

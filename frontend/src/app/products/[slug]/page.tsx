@@ -1,8 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import Image from 'next/image';
 import Link from 'next/link';
 import {
   ShoppingCart,
@@ -18,8 +17,10 @@ import {
 } from 'lucide-react';
 import ProductCard from '@/components/ProductCard';
 import { fetchApi } from '@/lib/api';
-import { formatVND } from '@/lib/utils';
+import { formatVND, CATEGORIES_CONFIG } from '@/lib/utils';
 import { useCartStore } from '@/store/cartStore';
+import { useToast } from '@/components/ui/Toast';
+import SafeImage from '@/components/ui/SafeImage';
 
 const SPEC_LABEL_MAP: Record<string, string> = {
   refreshRate: 'Tần số quét',
@@ -49,39 +50,102 @@ export default function ProductDetailPage() {
   const params = useParams();
   const router = useRouter();
   const slug = params?.slug as string;
+  const { toast } = useToast();
 
   const [product, setProduct] = useState<any>(null);
   const [related, setRelated] = useState<any[]>([]);
   const [selectedImage, setSelectedImage] = useState<string>('');
   const [quantity, setQuantity] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
   const [added, setAdded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const addedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const addItem = useCartStore((state) => state.addItem);
 
   useEffect(() => {
+    return () => {
+      if (addedTimerRef.current) clearTimeout(addedTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
     async function loadProduct() {
       if (!slug) return;
       setLoading(true);
+      setFetchError(null);
+      setErrorMessage(null);
+      setAdded(false);
+      setQuantity(1);
+      setSelectedImage('');
+
       const res = await fetchApi(`/products/${slug}`);
-      if (res.success && res.data) {
+      if (!active) return;
+
+      if (res.success && res.data?.product) {
         setProduct(res.data.product);
         setRelated(res.data.related || []);
-        if (res.data.product.images?.length > 0) {
-          setSelectedImage(res.data.product.images[0]);
-        }
+        setSelectedImage(res.data.product.images?.[0] || '');
+      } else {
+        setProduct(null);
+        setRelated([]);
+        const msg = res.message || 'Không thể tải thông tin sản phẩm.';
+        const isNotFound = /404|không tìm thấy/i.test(msg);
+        setFetchError(isNotFound ? null : msg);
       }
       setLoading(false);
     }
     loadProduct();
-  }, [slug]);
+    return () => {
+      active = false;
+    };
+  }, [slug, reloadTick]);
 
   if (loading) {
     return (
-      <div className="max-w-7xl mx-auto px-4 py-16 text-center animate-pulse space-y-4">
-        <div className="h-8 bg-surface-elevated rounded w-1/3 mx-auto" />
-        <div className="h-96 bg-surface-elevated rounded-2xl max-w-4xl mx-auto" />
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-6">
+        <div className="h-5 bg-surface-elevated rounded-md w-64 motion-safe:animate-pulse" />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12">
+          <div className="lg:col-span-6 h-96 bg-surface-elevated rounded-xl motion-safe:animate-pulse" />
+          <div className="lg:col-span-6 space-y-4">
+            <div className="h-8 bg-surface-elevated rounded-md w-3/4 motion-safe:animate-pulse" />
+            <div className="h-24 bg-surface-elevated rounded-xl motion-safe:animate-pulse" />
+            <div className="h-12 bg-surface-elevated rounded-lg w-1/2 motion-safe:animate-pulse" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (fetchError) {
+    return (
+      <div className="max-w-2xl mx-auto px-4 py-20 text-center space-y-4">
+        <div className="w-12 h-12 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-400 mx-auto flex items-center justify-center">
+          <AlertCircle className="w-6 h-6" aria-hidden="true" />
+        </div>
+        <h2 className="text-2xl font-sans font-bold text-foreground">
+          Không thể tải thông tin sản phẩm
+        </h2>
+        <p className="text-sm font-sans text-muted-foreground">{fetchError}</p>
+        <div className="flex items-center justify-center gap-3 pt-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setReloadTick((n) => n + 1)}
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 font-sans font-semibold text-sm transition-colors"
+          >
+            <RotateCcw className="w-4 h-4" aria-hidden="true" />
+            <span>Thử lại</span>
+          </button>
+          <Link
+            href="/products"
+            className="min-h-[44px] inline-flex items-center justify-center px-5 py-2.5 rounded-lg bg-surface-elevated hover:bg-surface-subtle text-foreground border hairline-border font-sans font-semibold text-sm transition-colors"
+          >
+            Quay lại cửa hàng
+          </Link>
+        </div>
       </div>
     );
   }
@@ -89,17 +153,35 @@ export default function ProductDetailPage() {
   if (!product) {
     return (
       <div className="max-w-7xl mx-auto px-4 py-20 text-center space-y-4">
-        <h2 className="text-2xl font-black text-slate-900 dark:text-white">Không tìm thấy sản phẩm</h2>
-        <p className="text-xs font-mono text-slate-600 dark:text-slate-400 font-medium">Sản phẩm này có thể đã ngừng kinh doanh hoặc đường dẫn không đúng.</p>
-        <Link href="/products" className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white dark:bg-signal-cyan dark:hover:bg-cyan-400 dark:text-slate-950 rounded-xl font-mono font-bold text-xs surface-bevel transition-all">
+        <h2 className="text-2xl font-sans font-bold text-foreground">
+          Không tìm thấy sản phẩm
+        </h2>
+        <p className="text-sm font-sans text-muted-foreground">
+          Sản phẩm này có thể đã ngừng kinh doanh hoặc đường dẫn không đúng.
+        </p>
+        <Link
+          href="/products"
+          className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 rounded-lg font-sans font-semibold text-sm transition-colors"
+        >
           <span>Quay lại cửa hàng</span>
         </Link>
       </div>
     );
   }
 
-  const finalPrice = product.discountPrice && product.discountPrice > 0 ? product.discountPrice : product.price;
-  const hasDiscount = product.discountPrice && product.discountPrice > 0 && product.discountPrice < product.price;
+  const categoryLabel =
+    CATEGORIES_CONFIG[product.category as keyof typeof CATEGORIES_CONFIG]?.label ||
+    product.category;
+
+  const finalPrice =
+    product.discountPrice && product.discountPrice > 0
+      ? product.discountPrice
+      : product.price;
+  const hasDiscount = Boolean(
+    product.discountPrice &&
+      product.discountPrice > 0 &&
+      product.discountPrice < product.price
+  );
   const discountPercent = hasDiscount
     ? Math.round(((product.price - product.discountPrice) / product.price) * 100)
     : 0;
@@ -109,10 +191,13 @@ export default function ProductDetailPage() {
     if (res.success) {
       setAdded(true);
       setErrorMessage(null);
-      setTimeout(() => setAdded(false), 2000);
+      toast.success(`Đã thêm ${quantity} "${product.name}" vào giỏ hàng`);
+      if (addedTimerRef.current) clearTimeout(addedTimerRef.current);
+      addedTimerRef.current = setTimeout(() => setAdded(false), 2000);
     } else {
-      setErrorMessage(res.message || 'Không thể thêm vào giỏ');
-      setTimeout(() => setErrorMessage(null), 3000);
+      const msg = res.message || 'Không thể thêm vào giỏ hàng';
+      setErrorMessage(msg);
+      toast.error(msg);
     }
   };
 
@@ -121,59 +206,93 @@ export default function ProductDetailPage() {
     if (res.success) {
       router.push('/checkout');
     } else {
-      setErrorMessage(res.message || 'Không thể tiến hành mua ngay');
+      const msg = res.message || 'Không thể tiến hành mua ngay';
+      setErrorMessage(msg);
+      toast.error(msg);
     }
   };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-12">
-      {/* Breadcrumb */}
-      <div className="flex items-center gap-1.5 text-xs font-mono text-slate-600 dark:text-slate-400 flex-wrap font-medium">
-        <Link href="/" className="hover:text-slate-950 dark:hover:text-black transition-colors">Trang chủ</Link>
-        <ChevronRight className="w-3.5 h-3.5" />
-        <Link href={`/products?category=${product.category}`} className="hover:text-slate-950 dark:hover:text-black capitalize transition-colors">
-          {product.category}
-        </Link>
-        <ChevronRight className="w-3.5 h-3.5" />
-        <span className="text-slate-900 dark:text-slate-200 font-bold truncate max-w-xs sm:max-w-md">
-          {product.name}
-        </span>
-      </div>
+      {/* Localized Semantic Breadcrumb */}
+      <nav aria-label="Breadcrumb">
+        <ol className="flex items-center gap-1.5 text-sm font-sans text-slate-600 dark:text-zinc-400 flex-wrap">
+          <li>
+            <Link
+              href="/"
+              className="hover:text-sky-700 dark:hover:text-sky-400 transition-colors"
+            >
+              Trang chủ
+            </Link>
+          </li>
+          <li aria-hidden="true">
+            <ChevronRight className="w-3.5 h-3.5" />
+          </li>
+          <li>
+            <Link
+              href={`/products?category=${product.category}`}
+              className="hover:text-sky-700 dark:hover:text-sky-400 transition-colors"
+            >
+              {categoryLabel}
+            </Link>
+          </li>
+          <li aria-hidden="true">
+            <ChevronRight className="w-3.5 h-3.5" />
+          </li>
+          <li
+            className="text-foreground font-semibold truncate max-w-xs sm:max-w-md"
+            aria-current="page"
+          >
+            {product.name}
+          </li>
+        </ol>
+      </nav>
 
       {/* Main Showcase Section */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12">
         {/* Left: Gallery (6 cols) */}
         <div className="lg:col-span-6 space-y-4">
-          <div className="relative w-full pt-[85%] rounded-2xl overflow-hidden border hairline-border surface-bevel bg-surface-card shadow-xl">
-            <Image
-              src={selectedImage || product.images?.[0] || 'https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?auto=format&fit=crop&w=800&q=80'}
+          <div className="relative w-full pt-[85%] rounded-xl overflow-hidden border hairline-border bg-surface-card shadow-sm">
+            <SafeImage
+              src={selectedImage || product.images?.[0]}
+              fallbackSrc="https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?auto=format&fit=crop&w=800&q=80"
               alt={product.name}
               fill
+              sizes="(max-width: 1024px) 100vw, 50vw"
               priority
               className="object-cover object-center"
             />
             {product.isHot && (
-              <span className="absolute top-4 left-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-[11px] font-mono font-bold tracking-wider uppercase bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40 backdrop-blur-md shadow-md">
-                <Zap className="w-3.5 h-3.5 fill-current" />
-                HOT GEAR // BENCHMARK CERTIFIED
+              <span className="absolute top-4 left-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-sans font-semibold bg-amber-400 text-slate-950 shadow-sm">
+                <Zap className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                Sản phẩm nổi bật
               </span>
             )}
           </div>
 
-          {/* Thumbnails with hairline borders */}
+          {/* Thumbnails */}
           {product.images?.length > 1 && (
             <div className="flex gap-3 overflow-x-auto pb-2">
               {product.images.map((img: string, index: number) => (
                 <button
                   key={index}
+                  type="button"
                   onClick={() => setSelectedImage(img)}
-                  className={`relative w-20 h-20 rounded-xl overflow-hidden flex-shrink-0 border hairline-border surface-bevel transition-all ${
+                  aria-label={`Xem ảnh ${index + 1}`}
+                  aria-pressed={selectedImage === img}
+                  className={`relative w-20 h-20 rounded-xl overflow-hidden flex-shrink-0 border hairline-border transition-all ${
                     selectedImage === img
-                      ? 'ring-2 ring-slate-900 dark:ring-signal-cyan scale-95 shadow-md'
-                      : 'opacity-70 hover:opacity-100 hover:border-slate-400 dark:hover:border-signal-cyan/40'
+                      ? 'ring-2 ring-sky-700 dark:ring-sky-400 shadow-sm'
+                      : 'opacity-75 hover:opacity-100 hover:border-sky-600/50 dark:hover:border-sky-400/50'
                   }`}
                 >
-                  <Image src={img} alt={`Thumb ${index}`} fill className="object-cover" />
+                  <SafeImage
+                    src={img}
+                    alt={`${product.name} - ảnh ${index + 1}`}
+                    fill
+                    sizes="80px"
+                    className="object-cover"
+                  />
                 </button>
               ))}
             </div>
@@ -183,132 +302,164 @@ export default function ProductDetailPage() {
         {/* Right: Info & Purchase Action (6 cols) */}
         <div className="lg:col-span-6 space-y-6 flex flex-col justify-between">
           <div className="space-y-4">
-            <div className="flex items-center gap-2">
-              <span className="px-2.5 py-1 rounded-md text-xs font-mono font-bold uppercase tracking-wider bg-slate-100 dark:bg-surface-card text-slate-950 dark:text-white border border-slate-300 dark:border-white/10">
+            <div className="flex items-center gap-3 flex-wrap">
+              <span className="px-2.5 py-1 rounded-md text-xs font-sans font-semibold uppercase tracking-wide bg-surface-elevated text-sky-700 dark:text-sky-400 border hairline-border">
                 {product.brand}
               </span>
-              <span className="text-xs font-mono text-slate-600 dark:text-slate-400 uppercase tracking-wider font-medium">
-                Mã: {product.slug}
+              <span className="text-xs font-sans text-muted-foreground">
+                Mã sản phẩm: <code className="font-mono text-foreground">{product.slug}</code>
               </span>
             </div>
 
-            <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white leading-tight">
+            <h1 className="text-2xl sm:text-3xl font-sans font-bold text-foreground leading-tight">
               {product.name}
             </h1>
 
             {/* Price Box */}
-            <div className="p-4 rounded-xl bg-surface-card border hairline-border surface-bevel flex items-center gap-4">
+            <div className="p-4 rounded-xl bg-surface-card border hairline-border flex flex-wrap items-center justify-between gap-4">
               <div>
-                <div className="text-2xl sm:text-3xl font-mono tabular-nums font-black text-slate-950 dark:text-white">
+                <div className="text-2xl sm:text-3xl font-sans tabular-nums font-bold text-foreground">
                   {formatVND(finalPrice)}
                 </div>
                 {hasDiscount && (
-                  <div className="flex items-center gap-2 text-xs font-mono text-slate-500 dark:text-slate-400 line-through font-semibold">
-                    <span className="tabular-nums">{formatVND(product.price)}</span>
-                    <span className="text-rose-700 dark:text-signal-rose font-bold no-underline tabular-nums">(-{discountPercent}%)</span>
+                  <div className="flex items-center gap-2 mt-1">
+                    <span className="text-sm font-sans text-slate-500 dark:text-zinc-400 line-through font-medium tabular-nums">
+                      {formatVND(product.price)}
+                    </span>
+                    <span className="text-xs font-sans font-bold text-rose-700 dark:text-rose-400 tabular-nums">
+                      (-{discountPercent}%)
+                    </span>
                   </div>
                 )}
               </div>
-              <div className="ml-auto text-right text-xs font-mono">
-                <span className="text-emerald-700 dark:text-signal-emerald font-bold block">✓ Đã gồm VAT</span>
-                <span className="text-slate-600 dark:text-slate-400 font-medium">Freeship đơn &gt; 1tr</span>
+              <div className="text-left sm:text-right text-xs font-sans space-y-0.5">
+                <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                  Đã bao gồm VAT
+                </span>
+                <span className="text-muted-foreground block">
+                  Miễn phí giao hàng đơn từ 1 triệu
+                </span>
               </div>
             </div>
 
-            {/* Stock status telemetry chip */}
-            <div className="flex items-center gap-3">
-              <span className="text-xs font-mono font-bold uppercase tracking-wider text-slate-800 dark:text-slate-300">
+            {/* Stock status */}
+            <div className="flex items-center gap-3 flex-wrap">
+              <span className="text-sm font-sans font-semibold text-foreground">
                 Tình trạng kho:
               </span>
               {product.stock <= 0 ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-mono bg-rose-500/10 text-rose-700 dark:text-signal-rose border border-rose-500/25 font-bold">
-                  <span className="w-2 h-2 rounded-full bg-rose-600 dark:bg-signal-rose inline-block" />
-                  TẠM HẾT HÀNG // OUT OF STOCK
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-sm font-sans font-semibold bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/25">
+                  <span
+                    className="w-2 h-2 rounded-full bg-rose-600 dark:bg-rose-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                  Hết hàng
                 </span>
               ) : product.stock < 5 ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-mono tabular-nums bg-amber-500/10 text-amber-800 dark:text-signal-amber border border-amber-500/25 font-bold">
-                  <span className="w-2 h-2 rounded-full bg-amber-600 dark:bg-signal-amber animate-pulse inline-block" />
-                  CRITICAL TELEMETRY: CÒN {product.stock} CHIẾC
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-sm font-sans font-semibold tabular-nums bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-500/25">
+                  <span
+                    className="w-2 h-2 rounded-full bg-amber-600 dark:bg-amber-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                  Sắp hết hàng (còn {product.stock} sản phẩm)
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-mono tabular-nums bg-emerald-500/10 text-emerald-700 dark:text-signal-emerald border border-emerald-500/25 font-bold">
-                  <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-signal-emerald inline-block" />
-                  SẴN HÀNG TRONG KHO ({product.stock} SẢN PHẨM)
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-sm font-sans font-semibold tabular-nums bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25">
+                  <span
+                    className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                  Còn hàng ({product.stock} sản phẩm)
                 </span>
               )}
             </div>
 
-            {/* Quantity Selector */}
+            {/* Quantity Stepper */}
             {product.stock > 0 && (
-              <div className="flex items-center gap-4 pt-2">
-                <span className="text-xs font-mono font-bold uppercase tracking-wider text-slate-800 dark:text-slate-300">Số lượng:</span>
-                <div className="flex items-center rounded-lg border hairline-border surface-bevel bg-surface-elevated overflow-hidden font-mono tabular-nums">
+              <div className="flex items-center gap-4 pt-1">
+                <span className="text-sm font-sans font-semibold text-foreground">
+                  Số lượng:
+                </span>
+                <div className="flex items-center rounded-lg border hairline-border bg-surface-elevated overflow-hidden">
                   <button
+                    type="button"
                     onClick={() => setQuantity(Math.max(1, quantity - 1))}
                     disabled={quantity <= 1}
-                    className="p-2 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 transition-colors"
+                    aria-label="Giảm số lượng"
+                    className="w-11 h-11 flex items-center justify-center text-slate-700 dark:text-zinc-300 hover:text-foreground hover:bg-surface-subtle disabled:opacity-35 transition-colors"
                   >
-                    <Minus className="w-4 h-4" />
+                    <Minus className="w-4 h-4" aria-hidden="true" />
                   </button>
-                  <span className="w-12 text-center text-sm font-bold text-slate-900 dark:text-white">{quantity}</span>
+                  <span className="w-12 text-center text-sm font-sans font-semibold tabular-nums text-foreground">
+                    {quantity}
+                  </span>
                   <button
+                    type="button"
                     onClick={() => setQuantity(Math.min(product.stock, quantity + 1))}
                     disabled={quantity >= product.stock}
-                    className="p-2 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 transition-colors"
+                    aria-label="Tăng số lượng"
+                    className="w-11 h-11 flex items-center justify-center text-slate-700 dark:text-zinc-300 hover:text-foreground hover:bg-surface-subtle disabled:opacity-35 transition-colors"
                   >
-                    <Plus className="w-4 h-4" />
+                    <Plus className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </div>
               </div>
             )}
 
             {errorMessage && (
-              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs font-mono text-rose-700 dark:text-signal-rose flex items-center gap-2 font-bold">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />
+              <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/25 text-sm font-sans font-medium text-rose-700 dark:text-rose-400 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>{errorMessage}</span>
               </div>
             )}
 
-            {/* High-Contrast CTA Buttons */}
+            {/* Primary & Secondary CTA Buttons */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
               <button
+                type="button"
                 onClick={handleAddToCart}
                 disabled={product.stock <= 0}
-                className={`py-3.5 px-6 rounded-xl font-bold text-sm flex items-center justify-center gap-2 border hairline-border surface-bevel transition-all active:translate-y-0.5 ${
+                className={`min-h-[44px] py-3 px-6 rounded-lg font-sans font-semibold text-sm flex items-center justify-center gap-2 border transition-colors ${
                   product.stock <= 0
-                    ? 'opacity-40 cursor-not-allowed border-slate-700 bg-surface-card'
+                    ? 'opacity-50 cursor-not-allowed hairline-border bg-surface-elevated text-muted-foreground'
                     : added
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-surface-elevated hover:bg-surface-subtle text-slate-900 dark:text-white hover:border-slate-400 dark:hover:border-signal-cyan/40 shadow-sm'
+                    ? 'bg-emerald-700 text-white border-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:border-emerald-500'
+                    : 'bg-surface-elevated hover:bg-surface-subtle text-foreground hairline-border hover:border-sky-600/50 dark:hover:border-sky-400/50 shadow-sm'
                 }`}
               >
-                {added ? <Check className="w-4 h-4" /> : <ShoppingCart className="w-4 h-4" />}
+                {added ? (
+                  <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <ShoppingCart className="w-4 h-4 shrink-0" aria-hidden="true" />
+                )}
                 <span>{added ? 'Đã thêm vào giỏ!' : 'Thêm Vào Giỏ'}</span>
               </button>
 
               <button
+                type="button"
                 onClick={handleBuyNow}
                 disabled={product.stock <= 0}
-                className="py-3.5 px-6 rounded-xl font-black text-sm flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white dark:bg-signal-cyan dark:text-slate-950 dark:hover:bg-cyan-400 shadow-md active:translate-y-0.5 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                className="min-h-[44px] py-3 px-6 rounded-lg font-sans font-semibold text-sm flex items-center justify-center gap-2 bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
-                <Zap className="w-4 h-4 fill-current" />
+                <Zap className="w-4 h-4 fill-current shrink-0" aria-hidden="true" />
                 <span>Mua Ngay</span>
               </button>
             </div>
           </div>
 
           {/* Guarantee Badges */}
-          <div className="grid grid-cols-3 gap-3 p-4 rounded-xl bg-surface-card border hairline-border surface-bevel text-center text-xs text-slate-700 dark:text-slate-400 font-mono font-semibold">
-            <div className="flex flex-col items-center gap-1">
-              <ShieldCheck className="w-5 h-5 text-slate-900 dark:text-black" />
+          <div className="grid grid-cols-3 gap-3 p-4 rounded-xl bg-surface-card border hairline-border text-center text-xs sm:text-sm font-sans font-medium text-slate-700 dark:text-zinc-300">
+            <div className="flex flex-col items-center gap-1.5">
+              <ShieldCheck className="w-5 h-5 text-sky-700 dark:text-sky-400" aria-hidden="true" />
               <span>Bảo hành 24 tháng</span>
             </div>
-            <div className="flex flex-col items-center gap-1">
-              <Truck className="w-5 h-5 text-slate-900 dark:text-black" />
+            <div className="flex flex-col items-center gap-1.5">
+              <Truck className="w-5 h-5 text-sky-700 dark:text-sky-400" aria-hidden="true" />
               <span>Giao hỏa tốc 2h</span>
             </div>
-            <div className="flex flex-col items-center gap-1">
-              <RotateCcw className="w-5 h-5 text-slate-900 dark:text-black" />
+            <div className="flex flex-col items-center gap-1.5">
+              <RotateCcw className="w-5 h-5 text-sky-700 dark:text-sky-400" aria-hidden="true" />
               <span>Đổi mới 7 ngày</span>
             </div>
           </div>
@@ -319,45 +470,44 @@ export default function ProductDetailPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pt-6 border-t hairline-border">
         {/* Left: Detailed Description (7 cols) */}
         <div className="lg:col-span-7 space-y-4">
-          <div className="flex items-center gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-cyan-600 dark:bg-signal-cyan inline-block" />
-            <h2 className="text-lg font-mono font-bold uppercase tracking-wider text-slate-900 dark:text-white">
-              Mô Tả Chi Tiết // Technical Overview
-            </h2>
-          </div>
-          <div className="prose dark:prose-invert max-w-none text-sm text-slate-700 dark:text-slate-300 leading-relaxed space-y-3 font-normal">
+          <h2 className="text-lg sm:text-xl font-sans font-bold text-foreground">
+            Mô tả chi tiết
+          </h2>
+          <div className="prose dark:prose-invert max-w-none text-sm font-sans text-slate-700 dark:text-zinc-300 leading-relaxed space-y-3">
             <p>{product.description}</p>
             <p>
-              Tất cả các dòng thiết bị phân phối tại TECHGEAR đều là sản phẩm chính hãng 100%, được kiểm tra nghiêm ngặt (QC) trước khi xuất kho giao tới tay khách hàng.
+              Tất cả các dòng thiết bị phân phối tại TechGear Pro đều là sản phẩm chính hãng 100%, được kiểm tra kỹ lưỡng trước khi xuất kho giao tới tay khách hàng.
             </p>
           </div>
         </div>
 
         {/* Right: Specs Table (5 cols) */}
         <div className="lg:col-span-5 space-y-4">
-          <div className="flex items-center gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-cyan-600 dark:bg-signal-cyan inline-block" />
-            <h2 className="text-lg font-mono font-bold uppercase tracking-wider text-slate-900 dark:text-white">
-              Thông Số Kỹ Thuật // Spec Sheet
-            </h2>
-          </div>
-          <div className="rounded-xl border hairline-border surface-bevel overflow-hidden divide-y hairline-border bg-surface-card shadow-sm">
-            <div className="flex py-3 px-4 text-xs font-mono bg-surface-subtle/30">
-              <span className="w-2/5 text-slate-700 dark:text-slate-400 uppercase tracking-wider text-[11px] font-bold">Thương hiệu</span>
-              <span className="w-3/5 text-slate-900 dark:text-slate-100 font-bold">{product.brand}</span>
+          <h2 className="text-lg sm:text-xl font-sans font-bold text-foreground">
+            Thông số kỹ thuật
+          </h2>
+          <div className="rounded-xl border hairline-border overflow-hidden divide-y hairline-border bg-surface-card shadow-sm">
+            <div className="flex py-3 px-4 text-sm font-sans bg-surface-elevated/50">
+              <span className="w-2/5 text-muted-foreground font-medium">Thương hiệu</span>
+              <span className="w-3/5 text-foreground font-semibold">{product.brand}</span>
             </div>
-            <div className="flex py-3 px-4 text-xs font-mono">
-              <span className="w-2/5 text-slate-700 dark:text-slate-400 uppercase tracking-wider text-[11px] font-bold">Danh mục</span>
-              <span className="w-3/5 text-slate-900 dark:text-slate-100 capitalize font-medium">{product.category}</span>
+            <div className="flex py-3 px-4 text-sm font-sans">
+              <span className="w-2/5 text-muted-foreground font-medium">Danh mục</span>
+              <span className="w-3/5 text-foreground font-medium">{categoryLabel}</span>
             </div>
 
             {product.specs &&
-              Object.entries(product.specs).map(([key, val]) => (
-                <div key={key} className="flex py-3 px-4 text-xs font-mono">
-                  <span className="w-2/5 text-slate-700 dark:text-slate-400 uppercase tracking-wider text-[11px] font-bold">
+              Object.entries(product.specs).map(([key, val], idx) => (
+                <div
+                  key={key}
+                  className={`flex py-3 px-4 text-sm font-sans ${
+                    idx % 2 === 0 ? 'bg-surface-elevated/50' : ''
+                  }`}
+                >
+                  <span className="w-2/5 text-muted-foreground font-medium">
                     {SPEC_LABEL_MAP[key] || key.replace(/([A-Z])/g, ' $1')}
                   </span>
-                  <span className="w-3/5 text-slate-900 dark:text-slate-100 tabular-nums font-semibold">
+                  <span className="w-3/5 text-foreground tabular-nums font-medium">
                     {String(val)}
                   </span>
                 </div>
@@ -369,15 +519,9 @@ export default function ProductDetailPage() {
       {/* Related Products */}
       {related.length > 0 && (
         <div className="space-y-6 pt-8 border-t hairline-border">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-cyan-600 dark:bg-signal-cyan inline-block" />
-              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                RECOMMENDED TELEMETRY
-              </span>
-            </div>
-            <h2 className="text-xl font-black text-slate-900 dark:text-white">Sản Phẩm Tương Tự</h2>
-          </div>
+          <h2 className="text-xl font-sans font-bold text-foreground">
+            Sản phẩm tương tự
+          </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-6">
             {related.map((p) => (
               <ProductCard key={p._id} product={p} />

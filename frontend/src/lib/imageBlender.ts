@@ -55,6 +55,14 @@ export function isValidImageSrc(val: string): boolean {
 }
 
 /**
+ * Normalizes and validates an image source, returning `fallback` when empty or unsafe.
+ */
+export function resolveSafeImageSrc(raw?: string | null, fallback: string = ''): string {
+  const normalized = normalizeImageSrc(raw || '');
+  return isValidImageSrc(normalized) ? normalized : fallback;
+}
+
+/**
  * Returns CSS properties for smart blending when CSS fallback (softbox) or scenic vignette is used.
  * Note: In CSS radial-gradient(ellipse RX% RY% at 50% 50%, ...), RX and RY are radii (50% reaches the box edges).
  */

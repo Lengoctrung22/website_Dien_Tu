@@ -6,15 +6,33 @@ import Link from 'next/link';
 import confetti from 'canvas-confetti';
 import {
   CheckCircle,
+  CheckCircle2,
   XCircle,
   Clock,
   ArrowRight,
   CreditCard,
   Building2,
-  Sparkles,
 } from 'lucide-react';
 import { fetchApi } from '@/lib/api';
 import { formatVND } from '@/lib/utils';
+
+interface OrderResultDetails {
+  paymentMethod?: string;
+  paymentStatus?: string;
+  orderStatus?: string;
+  totalAmount?: number;
+  customerInfo?: {
+    phone?: string;
+  };
+}
+
+function triggerSuccessConfetti() {
+  if (typeof window === 'undefined') return;
+  const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!prefersReducedMotion) {
+    confetti({ particleCount: 120, spread: 80, origin: { y: 0.6 } });
+  }
+}
 
 function PaymentResultContent() {
   const searchParams = useSearchParams();
@@ -22,37 +40,50 @@ function PaymentResultContent() {
   const orderCode = searchParams.get('orderCode') || searchParams.get('vnp_TxnRef') || '';
   const isNotifiedParam = searchParams.get('notified') === 'true';
   const paymentUrl = searchParams.get('paymentUrl');
+  const hasVnpResponse = searchParams.has('vnp_ResponseCode');
+  const hasParamsToVerify = hasVnpResponse || Boolean(orderCode);
 
-  const [status, setStatus] = useState<'pending' | 'success' | 'notified' | 'failed'>('pending');
-  const [orderDetails, setOrderDetails] = useState<any>(null);
-  const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState('');
+  const [status, setStatus] = useState<'pending' | 'success' | 'notified' | 'failed'>(
+    hasParamsToVerify ? 'pending' : 'failed'
+  );
+  const [orderDetails, setOrderDetails] = useState<OrderResultDetails | null>(null);
+  const [loading, setLoading] = useState(hasParamsToVerify);
+  const [message, setMessage] = useState(
+    hasParamsToVerify ? '' : 'Không tìm thấy mã đơn hàng hoặc thông tin giao dịch để kiểm tra.'
+  );
 
   // Process payment result & verification
   useEffect(() => {
+    if (!hasParamsToVerify) return;
+    let isMounted = true;
+
     async function verifyPayment() {
-      if (searchParams.has('vnp_ResponseCode')) {
-        setLoading(true);
+      if (hasVnpResponse) {
         try {
-          const res = await fetchApi(`/orders/payment/vnpay-return?${searchParams.toString()}`);
+          const res = await fetchApi<OrderResultDetails>(
+            `/orders/payment/vnpay-return?${searchParams.toString()}`
+          );
+          if (!isMounted) return;
           if (res.success && res.data) {
             setStatus('success');
             setMessage('Giao dịch thanh toán qua cổng VNPAY đã được ghi nhận thành công!');
             setOrderDetails(res.data);
-            confetti({ particleCount: 120, spread: 80, origin: { y: 0.6 } });
+            triggerSuccessConfetti();
           } else {
             setStatus('failed');
-            setMessage(res.message || 'Giao dịch qua VNPAY không thành công hoặc chữ ký không hợp lệ.');
+            setMessage(
+              res.message || 'Giao dịch qua VNPAY không thành công hoặc chữ ký không hợp lệ.'
+            );
             if (res.data) setOrderDetails(res.data);
           }
         } catch {
+          if (!isMounted) return;
           setStatus('failed');
           setMessage('Không thể kết nối đến máy chủ để xác thực giao dịch VNPAY.');
+        } finally {
+          if (isMounted) setLoading(false);
         }
-        setLoading(false);
       } else if (orderCode) {
-        // Direct view or post-QR payment notification
-        setLoading(true);
         try {
           let storedPhone = '';
           if (typeof window !== 'undefined') {
@@ -63,7 +94,8 @@ function PaymentResultContent() {
           const endpoint = storedPhone
             ? `/orders/${orderCode}?phone=${encodeURIComponent(storedPhone)}`
             : `/orders/${orderCode}`;
-          const res = await fetchApi(endpoint);
+          const res = await fetchApi<OrderResultDetails>(endpoint);
+          if (!isMounted) return;
           if (res.success && res.data) {
             const ord = res.data;
             setOrderDetails(ord);
@@ -71,7 +103,7 @@ function PaymentResultContent() {
             if (ord.paymentStatus === 'paid') {
               setStatus('success');
               setMessage('Đơn hàng đã được xác nhận thanh toán thành công!');
-              confetti({ particleCount: 120, spread: 80, origin: { y: 0.6 } });
+              triggerSuccessConfetti();
             } else if (
               isNotifiedParam ||
               (ord.paymentMethod === 'ONLINE' && ord.orderStatus === 'processing')
@@ -80,7 +112,7 @@ function PaymentResultContent() {
               setMessage(
                 'Chúng tôi đã tiếp nhận thông báo chuyển khoản của bạn. Đơn hàng đang chờ nhân viên TechGear đối soát và duyệt thanh toán.'
               );
-              confetti({ particleCount: 120, spread: 80, origin: { y: 0.6 } });
+              triggerSuccessConfetti();
             } else if (ord.paymentStatus === 'failed') {
               setStatus('failed');
               setMessage('Giao dịch thanh toán không thành công.');
@@ -90,66 +122,105 @@ function PaymentResultContent() {
                 'Đơn hàng đang chờ thanh toán. Quý khách vui lòng quét mã VietQR MB Bank để hoàn tất.'
               );
             }
+          } else {
+            setStatus('failed');
+            setMessage(res.message || 'Không tìm thấy thông tin đơn hàng cần xác thực.');
           }
         } catch {
-          // ignore lookup error
+          if (!isMounted) return;
+          setStatus('failed');
+          setMessage('Không thể kết nối đến máy chủ để kiểm tra trạng thái thanh toán.');
+        } finally {
+          if (isMounted) setLoading(false);
         }
-        setLoading(false);
       }
     }
+
     verifyPayment();
-  }, [searchParams, orderCode, isNotifiedParam]);
+    return () => {
+      isMounted = false;
+    };
+  }, [searchParams, hasVnpResponse, hasParamsToVerify, orderCode, isNotifiedParam]);
+
+  const safePaymentUrl = (() => {
+    if (!paymentUrl) return null;
+    const trimmed = paymentUrl.trim();
+    if (!trimmed || trimmed.includes('\\') || /[\u0000-\u001F\u007F]/.test(trimmed)) {
+      return null;
+    }
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) {
+      try {
+        const resolved = new URL(trimmed, 'http://localhost');
+        if (resolved.origin === 'http://localhost') {
+          return trimmed;
+        }
+      } catch {
+        return null;
+      }
+      return null;
+    }
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        parsed.protocol === 'https:' &&
+        (parsed.hostname.endsWith('.vnpayment.vn') || parsed.hostname === 'vnpayment.vn')
+      ) {
+        return parsed.toString();
+      }
+    } catch {}
+    return null;
+  })();
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-16">
-      <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 sm:p-12 shadow-2xl space-y-8 text-center">
+    <div className="max-w-3xl mx-auto px-4 py-12 sm:py-16 font-sans">
+      <div className="rounded-xl border hairline-border bg-surface-card surface-bevel p-6 sm:p-10 shadow-sm space-y-7 text-center">
         {/* Status Icon */}
         <div className="flex justify-center">
           {loading ? (
-            <div className="w-20 h-20 rounded-full bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white flex items-center justify-center ring-8 ring-slate-200 dark:ring-white/10">
-              <Clock className="w-12 h-12 animate-spin" />
+            <div className="w-20 h-20 rounded-full bg-surface-elevated text-sky-700 dark:text-sky-400 flex items-center justify-center ring-8 ring-sky-500/10">
+              <Clock className="w-10 h-10 animate-spin" aria-hidden="true" />
             </div>
           ) : status === 'success' ? (
-            <div className="w-20 h-20 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-signal-emerald flex items-center justify-center ring-8 ring-emerald-500/10 animate-in zoom-in">
-              <CheckCircle className="w-12 h-12" />
+            <div className="w-20 h-20 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 flex items-center justify-center ring-8 ring-emerald-500/10">
+              <CheckCircle className="w-10 h-10" aria-hidden="true" />
             </div>
           ) : status === 'notified' ? (
-            <div className="w-20 h-20 rounded-full bg-cyan-500/10 text-cyan-600 dark:text-signal-cyan flex items-center justify-center ring-8 ring-cyan-500/15 animate-in zoom-in">
-              <Sparkles className="w-12 h-12" />
+            <div className="w-20 h-20 rounded-full bg-sky-500/10 text-sky-700 dark:text-sky-400 flex items-center justify-center ring-8 ring-sky-500/15">
+              <CheckCircle2 className="w-10 h-10" aria-hidden="true" />
             </div>
           ) : status === 'failed' ? (
-            <div className="w-20 h-20 rounded-full bg-rose-500/10 text-rose-600 dark:text-signal-rose flex items-center justify-center ring-8 ring-rose-500/10 animate-in zoom-in">
-              <XCircle className="w-12 h-12" />
+            <div className="w-20 h-20 rounded-full bg-rose-500/10 text-rose-700 dark:text-rose-400 flex items-center justify-center ring-8 ring-rose-500/10">
+              <XCircle className="w-10 h-10" aria-hidden="true" />
             </div>
           ) : (
-            <div className="w-20 h-20 rounded-full bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white flex items-center justify-center ring-8 ring-slate-200 dark:ring-white/10">
-              <Clock className="w-12 h-12 animate-pulse" />
+            <div className="w-20 h-20 rounded-full bg-surface-elevated text-amber-700 dark:text-amber-400 flex items-center justify-center ring-8 ring-amber-500/10">
+              <Clock className="w-10 h-10" aria-hidden="true" />
             </div>
           )}
         </div>
 
-        {/* Celebratory Banner for Notified Transfer */}
-        {status === 'notified' && (
-          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-mono font-bold animate-pulse">
-            <Clock className="w-3.5 h-3.5" />
-            <span>Đã tiếp nhận chuyển khoản - Đang đối soát</span>
+        {/* Status Pill for Notified Transfer */}
+        {!loading && status === 'notified' && (
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs sm:text-sm font-semibold">
+            <Clock className="w-4 h-4" aria-hidden="true" />
+            <span>Đã tiếp nhận chuyển khoản · Đang đối soát</span>
           </div>
         )}
 
         {/* Title & Message */}
         <div className="space-y-2">
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-zinc-100">
             {loading
-              ? 'Đang Xác Thực Giao Dịch...'
+              ? 'Đang xác thực giao dịch...'
               : status === 'success'
-              ? 'Thanh Toán Thành Công!'
+              ? 'Thanh toán thành công!'
               : status === 'notified'
-              ? 'Đã Tiếp Nhận Thông Báo Chuyển Khoản!'
+              ? 'Đã tiếp nhận thông báo chuyển khoản!'
               : status === 'failed'
-              ? 'Thanh Toán Không Thành Công'
-              : 'Chờ Xác Nhận Thanh Toán Trực Tuyến'}
+              ? 'Thanh toán chưa hoàn tất'
+              : 'Chờ xác nhận thanh toán trực tuyến'}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-md mx-auto">
+          <p className="text-sm text-slate-600 dark:text-zinc-300 max-w-md mx-auto leading-relaxed">
             {message ||
               'Đơn hàng của bạn đã được khởi tạo trong hệ thống. Vui lòng hoàn tất thanh toán để chúng tôi tiến hành xử lý và giao hàng.'}
           </p>
@@ -157,17 +228,19 @@ function PaymentResultContent() {
 
         {/* Order Details Card */}
         {orderCode && (
-          <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 max-w-md mx-auto text-left text-xs space-y-2.5">
-            <div className="flex justify-between">
-              <span className="text-slate-600 dark:text-slate-400 font-medium">Mã đơn hàng:</span>
-              <span className="font-mono font-bold text-slate-950 dark:text-white">#{orderCode}</span>
+          <div className="p-5 rounded-xl bg-surface-elevated border hairline-border max-w-md mx-auto text-left text-sm space-y-3">
+            <div className="flex justify-between gap-3">
+              <span className="text-slate-600 dark:text-zinc-400 font-medium shrink-0">Mã đơn hàng:</span>
+              <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-zinc-100 break-all text-right">
+                #{orderCode}
+              </span>
             </div>
-            <div className="flex justify-between items-center">
-              <span className="text-slate-600 dark:text-slate-400 font-medium">Phương thức:</span>
-              <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1">
+            <div className="flex justify-between items-center gap-3">
+              <span className="text-slate-600 dark:text-zinc-400 font-medium">Phương thức:</span>
+              <span className="font-semibold text-slate-800 dark:text-zinc-200 flex items-center gap-1.5">
                 {orderDetails?.paymentMethod === 'ONLINE' ? (
                   <>
-                    <Building2 className="w-3.5 h-3.5 text-cyan-500" />
+                    <Building2 className="w-4 h-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
                     <span>VietQR MB Bank</span>
                   </>
                 ) : (
@@ -175,75 +248,60 @@ function PaymentResultContent() {
                 )}
               </span>
             </div>
-            {orderDetails?.totalAmount && (
-              <div className="flex justify-between">
-                <span className="text-slate-600 dark:text-slate-400 font-medium">Số tiền:</span>
-                <span className="font-bold text-slate-900 dark:text-white font-mono">
+            {orderDetails?.totalAmount !== undefined && (
+              <div className="flex justify-between gap-3">
+                <span className="text-slate-600 dark:text-zinc-400 font-medium">Số tiền:</span>
+                <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-zinc-100">
                   {formatVND(orderDetails.totalAmount)}
                 </span>
               </div>
             )}
-            <div className="flex justify-between items-center pt-1 border-t hairline-border">
-              <span className="text-slate-600 dark:text-slate-400 font-medium">Trạng thái thanh toán:</span>
+            <div className="flex flex-wrap justify-between items-center gap-2 pt-2.5 border-t hairline-border">
+              <span className="text-slate-600 dark:text-zinc-400 font-medium">
+                Trạng thái thanh toán:
+              </span>
               <span
-                className={`font-mono font-bold text-[11px] px-2 py-0.5 rounded uppercase ${
+                className={`font-semibold text-xs px-2.5 py-1 rounded-md ${
                   status === 'success'
-                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-signal-emerald border border-emerald-500/30'
+                    ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30'
                     : status === 'notified'
-                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30'
+                    ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'
                     : status === 'failed'
-                    ? 'bg-rose-500/15 text-rose-700 dark:text-signal-rose border border-rose-500/30'
-                    : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                    ? 'bg-rose-500/15 text-rose-800 dark:text-rose-300 border border-rose-500/30'
+                    : 'bg-surface-card border hairline-border text-slate-700 dark:text-zinc-300'
                 }`}
               >
                 {status === 'success'
-                  ? 'Đã Thanh Toán'
+                  ? 'Đã thanh toán'
                   : status === 'notified'
                   ? 'Chờ đối soát chuyển khoản'
                   : status === 'failed'
-                  ? 'Thất Bại'
-                  : 'Chờ Thanh Toán'}
+                  ? 'Chưa thanh toán'
+                  : 'Chờ thanh toán'}
               </span>
             </div>
           </div>
         )}
 
         {/* Real VNPAY Redirect Button if pending */}
-        {status === 'pending' && (() => {
-          const safePaymentUrl = (() => {
-            if (!paymentUrl) return null;
-            const trimmed = paymentUrl.trim();
-            if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
-            try {
-              const parsed = new URL(trimmed);
-              if (
-                parsed.protocol === 'https:' &&
-                (parsed.hostname.endsWith('.vnpayment.vn') || parsed.hostname === 'vnpayment.vn')
-              ) {
-                return parsed.toString();
-              }
-            } catch {}
-            return null;
-          })();
-          return safePaymentUrl ? (
-            <div className="pt-2 flex justify-center">
-              <a
-                href={safePaymentUrl}
-                className="px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white dark:bg-signal-cyan dark:hover:bg-cyan-400 dark:text-slate-950 font-mono font-bold text-xs shadow-lg shadow-cyan-500/20 surface-bevel flex items-center gap-2 transition-all active:translate-y-0.5"
-              >
-                <CreditCard className="w-4 h-4" />
-                <span>Tiếp Tục Thanh Toán Qua Cổng VNPAY</span>
-              </a>
-            </div>
-          ) : null;
-        })()}
+        {!loading && status === 'pending' && safePaymentUrl && (
+          <div className="pt-1 flex justify-center">
+            <a
+              href={safePaymentUrl}
+              className="min-h-[44px] px-6 py-2.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 font-semibold text-sm shadow-sm inline-flex items-center gap-2 transition-colors"
+            >
+              <CreditCard className="w-4 h-4" aria-hidden="true" />
+              <span>Tiếp tục thanh toán qua VNPAY</span>
+            </a>
+          </div>
+        )}
 
         {/* Return to QR button if still pending */}
-        {status === 'pending' && orderCode && (
-          <div className="pt-2 flex justify-center">
+        {!loading && status === 'pending' && orderCode && (
+          <div className="pt-1 flex justify-center">
             <Link
               href={`/payment-qr?orderCode=${orderCode}`}
-              className="px-6 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-mono font-bold transition-all shadow-sm"
+              className="min-h-[44px] px-6 py-2.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 text-sm font-semibold inline-flex items-center justify-center transition-colors shadow-sm"
             >
               Xem lại mã VietQR MB Bank
             </Link>
@@ -251,7 +309,7 @@ function PaymentResultContent() {
         )}
 
         {/* Next Actions */}
-        <div className="flex flex-wrap items-center justify-center gap-3 pt-4 border-t hairline-border">
+        <div className="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-3 pt-4 border-t hairline-border">
           {orderCode && (
             <Link
               href={`/order-tracking?orderCode=${orderCode}${
@@ -259,16 +317,16 @@ function PaymentResultContent() {
                   ? `&phone=${encodeURIComponent(orderDetails.customerInfo.phone)}`
                   : ''
               }`}
-              className="px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white dark:bg-signal-cyan dark:hover:bg-cyan-400 dark:text-slate-950 text-xs font-mono font-bold shadow-lg shadow-cyan-500/20 surface-bevel flex items-center gap-2 active:translate-y-0.5 transition-all"
+              className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 text-sm font-semibold shadow-sm inline-flex items-center justify-center gap-2 transition-colors"
             >
               <span>Tra cứu tiến trình đơn hàng</span>
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </Link>
           )}
 
           <Link
             href="/"
-            className="px-6 py-3 rounded-xl bg-surface-elevated hover:bg-surface-subtle text-slate-800 dark:text-slate-200 text-xs font-mono font-bold border hairline-border surface-bevel transition-all"
+            className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-lg bg-surface-elevated hover:bg-surface-subtle text-slate-800 dark:text-zinc-200 text-sm font-semibold border hairline-border inline-flex items-center justify-center transition-colors"
           >
             Về trang chủ
           </Link>
@@ -282,7 +340,7 @@ export default function PaymentResultPage() {
   return (
     <Suspense
       fallback={
-        <div className="p-12 text-center text-sm text-slate-700 dark:text-slate-300 font-medium">
+        <div className="p-12 text-center text-sm text-slate-700 dark:text-zinc-300 font-sans font-medium">
           Đang tải kết quả thanh toán...
         </div>
       }

@@ -2,7 +2,6 @@
 
 import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import Image from 'next/image';
 import {
   Search,
   Package,
@@ -17,37 +16,66 @@ import {
   User,
   Phone,
   PackageCheck,
+  Loader2,
 } from 'lucide-react';
 import { fetchApi } from '@/lib/api';
 import { formatVND, formatDate } from '@/lib/utils';
+import { useToast } from '@/components/ui/Toast';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import SafeImage from '@/components/ui/SafeImage';
+
+interface TrackedOrderItem {
+  name: string;
+  image?: string;
+  price: number;
+  quantity: number;
+}
+
+interface TrackedOrder {
+  _id: string;
+  orderCode: string;
+  orderStatus: string;
+  paymentMethod: string;
+  paymentStatus: string;
+  totalAmount: number;
+  createdAt: string;
+  vnpayTransactionNo?: string;
+  customerInfo?: {
+    name?: string;
+    phone?: string;
+    address?: string;
+    note?: string;
+  };
+  items?: TrackedOrderItem[];
+}
 
 function OrderTrackingContent() {
   const searchParams = useSearchParams();
   const initialOrderCode = searchParams.get('orderCode') || '';
   const initialPhone = searchParams.get('phone') || '';
   const isNewOrder = searchParams.get('newOrder') === 'true';
+  const { toast } = useToast();
 
   const [orderCode, setOrderCode] = useState(initialOrderCode);
   const [phone, setPhone] = useState(initialPhone);
-  const [order, setOrder] = useState<any>(null);
-  const [loading, setLoading] = useState(false);
+  const [order, setOrder] = useState<TrackedOrder | null>(null);
+  const [loading, setLoading] = useState(Boolean(initialOrderCode && initialPhone));
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmingReceipt, setConfirmingReceipt] = useState(false);
-  const [confirmSuccessMsg, setConfirmSuccessMsg] = useState<string | null>(null);
+  const [confirmModalOpen, setConfirmModalOpen] = useState(false);
 
   const handleLookup = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setErrorMsg(null);
-    setConfirmSuccessMsg(null);
 
     if (!orderCode.trim() || !phone.trim()) {
-      setErrorMsg('Vui lòng nhập cả Mã đơn hàng và Số điện thoại đặt hàng');
+      setErrorMsg('Vui lòng nhập cả Mã đơn hàng và Số điện thoại đặt hàng.');
       return;
     }
 
     setLoading(true);
     try {
-      const res = await fetchApi(
+      const res = await fetchApi<TrackedOrder>(
         `/orders/lookup?orderCode=${encodeURIComponent(orderCode.trim())}&phone=${encodeURIComponent(
           phone.trim()
         )}`
@@ -61,72 +89,99 @@ function OrderTrackingContent() {
       }
     } catch {
       setErrorMsg('Không thể kết nối đến máy chủ.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
-  const handleConfirmReceipt = async () => {
+  const executeConfirmReceipt = async () => {
     if (!order) return;
-    if (!window.confirm('Bạn xác nhận đã nhận được kiện hàng này và muốn hoàn tất đơn hàng?')) {
-      return;
-    }
 
     setConfirmingReceipt(true);
     setErrorMsg(null);
     try {
-      const res = await fetchApi(`/orders/${order._id}/confirm-receipt`, {
+      const res = await fetchApi<TrackedOrder>(`/orders/${order._id}/confirm-receipt`, {
         method: 'POST',
         body: JSON.stringify({ phone: order.customerInfo?.phone || phone.trim() }),
       });
 
       if (res.success && res.data) {
         setOrder(res.data);
-        setConfirmSuccessMsg(res.message || 'Xác nhận nhận hàng thành công! Đơn hàng đã hoàn tất.');
-        setTimeout(() => setConfirmSuccessMsg(null), 6000);
+        setConfirmModalOpen(false);
+        toast.success(res.message || 'Xác nhận nhận hàng thành công! Đơn hàng đã hoàn tất.');
       } else if (res.data && res.data.orderStatus === 'delivered') {
         setOrder(res.data);
-        setConfirmSuccessMsg('Đơn hàng đã được xác nhận hoàn tất thành công!');
-        setTimeout(() => setConfirmSuccessMsg(null), 6000);
+        setConfirmModalOpen(false);
+        toast.success('Đơn hàng đã được xác nhận hoàn tất thành công!');
       } else {
-        setErrorMsg(res.message || 'Không thể xác nhận nhận hàng.');
+        const msg = res.message || 'Không thể xác nhận nhận hàng.';
+        setErrorMsg(msg);
+        toast.error(msg);
+        setConfirmModalOpen(false);
       }
     } catch {
-      setErrorMsg('Lỗi kết nối khi xác nhận nhận hàng.');
+      const msg = 'Lỗi kết nối khi xác nhận nhận hàng.';
+      setErrorMsg(msg);
+      toast.error(msg);
+      setConfirmModalOpen(false);
     } finally {
       setConfirmingReceipt(false);
     }
   };
 
   useEffect(() => {
-    if (initialOrderCode && initialPhone) {
-      handleLookup();
-    } else if (initialOrderCode && !initialPhone && typeof window !== 'undefined') {
+    if (!initialOrderCode) return;
+    let isMounted = true;
+
+    async function initLookup() {
+      let phoneToLookup = initialPhone;
+      if (!phoneToLookup && typeof window !== 'undefined') {
+        try {
+          phoneToLookup = sessionStorage.getItem(`tg_order_phone_${initialOrderCode}`) || '';
+        } catch {}
+      }
+
+      await Promise.resolve();
+      if (!isMounted) return;
+
+      setOrderCode(initialOrderCode);
+      if (!phoneToLookup.trim()) return;
+
+      setPhone(phoneToLookup);
+      setLoading(true);
+      setErrorMsg(null);
       try {
-        const savedPhone = sessionStorage.getItem(`tg_order_phone_${initialOrderCode}`) || '';
-        if (savedPhone) {
-          setPhone(savedPhone);
-          fetchApi(
-            `/orders/lookup?orderCode=${encodeURIComponent(initialOrderCode.trim())}&phone=${encodeURIComponent(
-              savedPhone.trim()
-            )}`
-          ).then((res) => {
-            if (res.success && res.data) {
-              setOrder(res.data);
-            }
-          });
+        const res = await fetchApi<TrackedOrder>(
+          `/orders/lookup?orderCode=${encodeURIComponent(initialOrderCode.trim())}&phone=${encodeURIComponent(
+            phoneToLookup.trim()
+          )}`
+        );
+        if (!isMounted) return;
+        if (res.success && res.data) {
+          setOrder(res.data);
+        } else {
+          setOrder(null);
+          setErrorMsg(res.message || 'Không tìm thấy đơn hàng với thông tin đã nhập.');
         }
-      } catch {}
+      } catch {
+        if (isMounted) setErrorMsg('Không thể kết nối đến máy chủ.');
+      } finally {
+        if (isMounted) setLoading(false);
+      }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
+    initLookup();
+    return () => {
+      isMounted = false;
+    };
   }, [initialOrderCode, initialPhone]);
 
-  // Order milestones definition: 5-step timeline with hairline connector tracks
   const steps = [
-    { key: 'pending', stepNum: '01', label: 'Tiếp nhận đơn', icon: Clock, desc: 'Đã ghi nhận đơn hàng' },
-    { key: 'processing', stepNum: '02', label: 'Đóng gói & QC', icon: Package, desc: 'Kiểm tra kỹ thuật & đóng hộp' },
-    { key: 'dispatched', stepNum: '03', label: 'Xuất kho', icon: Truck, desc: 'Bàn giao đơn vị vận chuyển' },
-    { key: 'shipping', stepNum: '04', label: 'Đang giao hàng (Chờ nhận)', icon: MapPin, desc: 'Shipper đang giao hàng' },
-    { key: 'delivered', stepNum: '05', label: '✓ Đã nhận hàng (Hoàn tất)', icon: CheckCircle2, desc: 'Giao hàng thành công' },
+    { key: 'pending', stepNum: 1, label: 'Tiếp nhận đơn', icon: Clock, desc: 'Đã ghi nhận đơn hàng' },
+    { key: 'processing', stepNum: 2, label: 'Đóng gói & kiểm tra', icon: Package, desc: 'Kiểm tra kỹ thuật & đóng hộp' },
+    { key: 'dispatched', stepNum: 3, label: 'Xuất kho', icon: Truck, desc: 'Bàn giao đơn vị vận chuyển' },
+    { key: 'shipping', stepNum: 4, label: 'Đang giao hàng', icon: MapPin, desc: 'Shipper đang giao hàng' },
+    { key: 'delivered', stepNum: 5, label: 'Đã nhận hàng', icon: CheckCircle2, desc: 'Hoàn tất giao hàng' },
   ];
 
   const getStepIndex = (status: string) => {
@@ -150,60 +205,71 @@ function OrderTrackingContent() {
   const isCancelled = order?.orderStatus === 'cancelled';
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8 font-sans">
       {/* Header */}
-      <div className="text-center space-y-2">
-        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10px] font-mono font-bold uppercase tracking-wider bg-slate-100 dark:bg-surface-card border hairline-border text-slate-950 dark:text-white mb-1">
-          <Truck className="w-3 h-3" />
-          REALTIME LOGISTICS TELEMETRY
+      <div className="text-center space-y-2.5">
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold bg-surface-card border hairline-border text-sky-700 dark:text-sky-400">
+          <Truck className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Tra cứu đơn hàng trực tuyến</span>
         </div>
-        <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white">
-          Tra Cứu Tiến Trình Đơn Hàng
+        <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-zinc-100">
+          Tra cứu tiến trình đơn hàng
         </h1>
-        <p className="text-xs sm:text-sm font-mono text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-          Nhập mã đơn hàng và số điện thoại mua hàng để theo dõi trạng thái vận chuyển theo thời gian thực.
+        <p className="text-sm text-slate-600 dark:text-zinc-400 max-w-md mx-auto">
+          Nhập mã đơn hàng và số điện thoại đặt hàng để kiểm tra trạng thái xử lý và giao nhận.
         </p>
       </div>
 
       {/* New Order Banner */}
       {isNewOrder && (
-        <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-signal-emerald text-xs font-mono flex items-center justify-between gap-3 animate-in fade-in font-medium">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-5 h-5 flex-shrink-0" />
-            <span>
-              <strong>Đặt hàng thành công!</strong> Đơn hàng <strong>{orderCode}</strong> đã được ghi nhận vào hệ thống.
-            </span>
-          </div>
+        <div
+          role="status"
+          className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-800 dark:text-emerald-300 text-sm flex items-center gap-2.5 font-medium"
+        >
+          <CheckCircle2 className="w-5 h-5 flex-shrink-0" aria-hidden="true" />
+          <span>
+            <strong>Đặt hàng thành công!</strong> Đơn hàng{' '}
+            <strong className="font-mono">{orderCode}</strong> đã được ghi nhận vào hệ thống.
+          </span>
         </div>
       )}
 
       {/* Lookup Form */}
-      <div className="rounded-2xl border hairline-border surface-bevel bg-surface-card p-6 shadow-xl max-w-2xl mx-auto">
+      <div className="rounded-xl border hairline-border surface-bevel bg-surface-card p-6 shadow-sm max-w-2xl mx-auto">
         <form onSubmit={handleLookup} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1">
+              <label
+                htmlFor="tracking-order-code"
+                className="block text-sm font-semibold text-slate-800 dark:text-zinc-200 mb-1.5"
+              >
                 Mã đơn hàng
               </label>
               <input
+                id="tracking-order-code"
                 type="text"
                 placeholder="Ví dụ: TG260911-1001"
                 value={orderCode}
                 onChange={(e) => setOrderCode(e.target.value)}
-                className="w-full px-3.5 py-2.5 text-xs rounded-lg bg-slate-50 dark:bg-surface-elevated border hairline-border font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-slate-500 dark:focus:border-signal-cyan/60 font-medium"
+                className="w-full min-h-[44px] px-3.5 py-2.5 text-base sm:text-sm rounded-lg bg-surface-elevated border hairline-border text-slate-900 dark:text-zinc-100 placeholder:text-slate-600 dark:placeholder:text-zinc-400 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400 focus:ring-2 focus:ring-sky-500/20 font-medium"
               />
             </div>
 
             <div>
-              <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1">
+              <label
+                htmlFor="tracking-phone"
+                className="block text-sm font-semibold text-slate-800 dark:text-zinc-200 mb-1.5"
+              >
                 Số điện thoại đặt hàng
               </label>
               <input
+                id="tracking-phone"
                 type="tel"
+                autoComplete="tel"
                 placeholder="Số điện thoại lúc đặt..."
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                className="w-full px-3.5 py-2.5 text-xs rounded-lg bg-slate-50 dark:bg-surface-elevated border hairline-border font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-slate-500 dark:focus:border-signal-cyan/60 font-medium"
+                className="w-full min-h-[44px] px-3.5 py-2.5 text-base sm:text-sm rounded-lg bg-surface-elevated border hairline-border text-slate-900 dark:text-zinc-100 placeholder:text-slate-600 dark:placeholder:text-zinc-400 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400 focus:ring-2 focus:ring-sky-500/20 font-medium"
               />
             </div>
           </div>
@@ -211,16 +277,28 @@ function OrderTrackingContent() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white dark:bg-signal-cyan dark:text-slate-950 dark:hover:bg-cyan-400 font-mono font-bold text-xs flex items-center justify-center gap-2 shadow-md disabled:opacity-50 active:translate-y-0.5 transition-all"
+            className="w-full min-h-[44px] py-2.5 px-4 rounded-lg bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 font-sans font-semibold text-sm flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 transition-colors"
           >
-            <Search className="w-4 h-4" />
-            <span>{loading ? 'Đang tra cứu...' : 'Tra Cứu Tiến Trình Đơn Hàng'}</span>
+            {loading ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                <span>Đang tra cứu...</span>
+              </>
+            ) : (
+              <>
+                <Search className="w-4 h-4" aria-hidden="true" />
+                <span>Tra cứu tiến trình đơn hàng</span>
+              </>
+            )}
           </button>
         </form>
 
         {errorMsg && (
-          <div className="mt-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs font-mono text-rose-700 dark:text-signal-rose flex items-center gap-2 font-bold">
-            <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          <div
+            role="alert"
+            className="mt-4 p-3.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-sm text-rose-700 dark:text-rose-300 flex items-center gap-2 font-medium"
+          >
+            <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
             <span>{errorMsg}</span>
           </div>
         )}
@@ -228,41 +306,43 @@ function OrderTrackingContent() {
 
       {/* Order Status Display */}
       {order && (
-        <div className="rounded-2xl border hairline-border surface-bevel bg-surface-card p-6 sm:p-8 shadow-xl space-y-8 animate-in fade-in duration-300">
+        <div className="rounded-xl border hairline-border surface-bevel bg-surface-card p-5 sm:p-8 shadow-sm space-y-8">
           {/* Top Order Meta */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b hairline-border">
-            <div>
-              <div className="flex items-center gap-3">
-                <span className="text-xl sm:text-2xl font-mono font-black text-slate-950 dark:text-white">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-xl sm:text-2xl font-mono tabular-nums font-extrabold text-slate-900 dark:text-zinc-100 break-all">
                   {order.orderCode}
                 </span>
                 {isCancelled ? (
-                  <span className="px-3 py-1 rounded-md text-xs font-mono font-bold uppercase bg-rose-500/10 text-rose-700 dark:text-signal-rose border border-rose-500/25">
-                    Đã Hủy Đơn
+                  <span className="px-2.5 py-1 rounded-md text-xs font-semibold bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/25">
+                    Đã hủy đơn
                   </span>
                 ) : order.orderStatus === 'shipping' ? (
-                  <span className="px-3 py-1 rounded-md text-xs font-mono font-bold uppercase bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30">
-                    {steps[currentStep]?.label || 'Đang giao hàng (Chờ nhận)'}
+                  <span className="px-2.5 py-1 rounded-md text-xs font-semibold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
+                    Đang giao hàng (Chờ nhận)
                   </span>
                 ) : order.orderStatus === 'delivered' ? (
-                  <span className="px-3 py-1 rounded-md text-xs font-mono font-bold uppercase bg-emerald-500/15 text-emerald-700 dark:text-signal-emerald border border-emerald-500/30">
-                    {steps[currentStep]?.label || '✓ Đã nhận hàng (Hoàn tất)'}
+                  <span className="px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                    Đã nhận hàng (Hoàn tất)
                   </span>
                 ) : (
-                  <span className="px-3 py-1 rounded-md text-xs font-mono font-bold uppercase bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30">
+                  <span className="px-2.5 py-1 rounded-md text-xs font-semibold bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30">
                     {steps[currentStep]?.label || order.orderStatus}
                   </span>
                 )}
               </div>
-              <p className="text-xs font-mono text-slate-600 dark:text-slate-400 mt-1 flex items-center gap-2 font-medium">
-                <Calendar className="w-3.5 h-3.5" />
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400 flex items-center gap-2 font-medium">
+                <Calendar className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Thời gian đặt: {formatDate(order.createdAt)}</span>
               </p>
             </div>
 
-            <div className="text-left sm:text-right font-mono">
-              <span className="text-xs text-slate-600 dark:text-slate-400 block uppercase tracking-wider font-bold">Tổng tiền đơn hàng:</span>
-              <span className="text-xl sm:text-2xl font-black tabular-nums text-slate-900 dark:text-white">
+            <div className="text-left sm:text-right">
+              <span className="text-xs text-slate-600 dark:text-zinc-400 block font-semibold">
+                Tổng tiền đơn hàng:
+              </span>
+              <span className="text-xl sm:text-2xl font-mono font-extrabold tabular-nums text-slate-900 dark:text-zinc-100">
                 {formatVND(order.totalAmount)}
               </span>
             </div>
@@ -270,16 +350,16 @@ function OrderTrackingContent() {
 
           {/* Customer Confirm Receipt Banner when order is shipping */}
           {order.orderStatus === 'shipping' && (
-            <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-emerald-500/10 via-cyan-500/10 to-transparent border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-600 dark:text-signal-emerald flex items-center justify-center flex-shrink-0">
-                  <PackageCheck className="w-5 h-5" />
+            <div className="p-4 sm:p-5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start sm:items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center flex-shrink-0">
+                  <PackageCheck className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-sm text-slate-900 dark:text-white">
+                  <h2 className="font-bold text-sm text-slate-900 dark:text-zinc-100">
                     Đơn hàng đang trên đường giao đến bạn!
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 font-mono">
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400">
                     Nếu bạn đã nhận và kiểm tra kiện hàng, vui lòng nhấn xác nhận bên dưới để hoàn tất đơn.
                   </p>
                 </div>
@@ -287,41 +367,33 @@ function OrderTrackingContent() {
               <button
                 type="button"
                 disabled={confirmingReceipt}
-                onClick={handleConfirmReceipt}
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-mono font-bold text-xs shadow-md transition-all active:scale-95 disabled:opacity-50 flex-shrink-0"
+                onClick={() => setConfirmModalOpen(true)}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-slate-950 font-sans font-semibold text-sm shadow-sm transition-colors disabled:opacity-50 flex-shrink-0"
               >
-                <CheckCircle2 className={`w-4 h-4 ${confirmingReceipt ? 'animate-spin' : ''}`} />
-                <span>{confirmingReceipt ? 'Đang xác nhận...' : 'Đã nhận được hàng'}</span>
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                <span>Đã nhận được hàng</span>
               </button>
-            </div>
-          )}
-
-          {/* Success Banner upon confirming */}
-          {confirmSuccessMsg && (
-            <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-signal-emerald text-xs font-mono flex items-center gap-2 font-bold animate-in fade-in">
-              <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
-              <span>{confirmSuccessMsg}</span>
             </div>
           )}
 
           {/* 5-Step Visual Progress Timeline with Hairline Connector Tracks */}
           {isCancelled ? (
-            <div className="p-6 rounded-xl bg-rose-500/10 border border-rose-500/25 text-center space-y-2 font-mono">
-              <XCircle className="w-10 h-10 text-rose-700 dark:text-signal-rose mx-auto" />
-              <h3 className="text-sm font-bold text-rose-700 dark:text-signal-rose">
+            <div className="p-6 rounded-xl bg-rose-500/10 border border-rose-500/25 text-center space-y-2">
+              <XCircle className="w-10 h-10 text-rose-700 dark:text-rose-400 mx-auto" aria-hidden="true" />
+              <h2 className="text-base font-bold text-rose-700 dark:text-rose-300">
                 Đơn hàng này đã bị hủy
-              </h3>
-              <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-                Nếu bạn có bất kỳ thắc mắc nào, vui lòng liên hệ hotline 1900 8888 để được đội ngũ CSKH hỗ trợ.
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-zinc-400 max-w-md mx-auto">
+                Nếu bạn có thắc mắc, vui lòng liên hệ tổng đài hỗ trợ 1900 8888 để được giải đáp.
               </p>
             </div>
           ) : (
-            <div className="py-6 px-2">
+            <div className="py-4 px-1 sm:px-2">
               <div className="relative">
                 {/* Horizontal Hairline Connector Track (sm+ desktop) */}
                 <div className="absolute top-6 left-[10%] right-[10%] h-[2px] bg-slate-200 dark:bg-surface-subtle hidden sm:block z-0">
                   <div
-                    className="h-full bg-cyan-600 dark:bg-signal-cyan transition-all duration-500"
+                    className="h-full bg-sky-700 dark:bg-sky-400 transition-all duration-500"
                     style={{
                       width: `${(Math.max(0, currentStep) / (steps.length - 1)) * 100}%`,
                     }}
@@ -331,7 +403,7 @@ function OrderTrackingContent() {
                 {/* Vertical Hairline Connector Track (mobile <sm) */}
                 <div className="absolute top-6 bottom-6 left-6 w-[2px] -translate-x-1/2 bg-slate-200 dark:bg-surface-subtle block sm:hidden z-0">
                   <div
-                    className="w-full bg-cyan-600 dark:bg-signal-cyan transition-all duration-500"
+                    className="w-full bg-sky-700 dark:bg-sky-400 transition-all duration-500"
                     style={{
                       height: `${(Math.max(0, currentStep) / (steps.length - 1)) * 100}%`,
                     }}
@@ -349,26 +421,33 @@ function OrderTrackingContent() {
                       <div key={step.key} className="flex sm:flex-col items-center sm:text-center gap-3 sm:gap-2">
                         <div className="relative flex-shrink-0">
                           <div
-                            className={`w-12 h-12 rounded-xl flex items-center justify-center transition-all ${
+                            className={`w-12 h-12 rounded-xl flex items-center justify-center transition-colors ${
                               isPassed
-                                ? 'bg-white dark:bg-surface-card border border-slate-900 dark:border-signal-cyan text-slate-950 dark:text-white surface-bevel shadow-sm'
-                                : 'bg-slate-100 dark:bg-surface-elevated text-slate-500 dark:text-slate-400 border hairline-border'
-                            } ${isCurrent ? 'ring-2 ring-slate-900 dark:ring-signal-cyan ring-offset-2 ring-offset-surface-canvas scale-105' : ''}`}
+                                ? 'bg-surface-card border border-sky-700 dark:border-sky-400 text-sky-700 dark:text-sky-400 shadow-sm'
+                                : 'bg-surface-elevated text-slate-600 dark:text-zinc-400 border hairline-border'
+                            } ${
+                              isCurrent
+                                ? 'ring-2 ring-sky-700 dark:ring-sky-400 ring-offset-2 ring-offset-surface-canvas'
+                                : ''
+                            }`}
                           >
-                            <StepIcon className="w-5 h-5" />
+                            <StepIcon className="w-5 h-5" aria-hidden="true" />
                           </div>
-                          {isCurrent && (
-                            <span className="w-2.5 h-2.5 rounded-full bg-slate-900 dark:bg-signal-cyan animate-ping absolute -top-1 -right-1" />
-                          )}
                         </div>
                         <div className="space-y-0.5 text-left sm:text-center">
-                          <span className="text-[10px] font-mono font-bold text-slate-600 dark:text-slate-400 block">
-                            STEP {step.stepNum}
+                          <span className="text-xs font-semibold text-slate-600 dark:text-zinc-400 block">
+                            Bước {step.stepNum}
                           </span>
-                          <span className={`text-xs font-mono font-bold block ${isPassed ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-500'}`}>
+                          <span
+                            className={`text-sm font-bold block ${
+                              isPassed
+                                ? 'text-slate-900 dark:text-zinc-100'
+                                : 'text-slate-600 dark:text-zinc-400'
+                            }`}
+                          >
                             {step.label}
                           </span>
-                          <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400 sm:max-w-[130px] block font-medium">
+                          <span className="text-xs text-slate-600 dark:text-zinc-400 sm:max-w-[140px] block">
                             {step.desc}
                           </span>
                         </div>
@@ -383,26 +462,26 @@ function OrderTrackingContent() {
           {/* Details 2-Column Section */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t hairline-border">
             {/* Customer & Shipping info */}
-            <div className="p-4 rounded-xl bg-surface-elevated border hairline-border surface-bevel space-y-3 text-xs font-mono">
-              <h4 className="font-bold text-slate-900 dark:text-white uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                <MapPin className="w-4 h-4 text-slate-900 dark:text-black" />
-                <span>Thông Tin Nhận Hàng</span>
-              </h4>
-              <div className="space-y-1.5 text-slate-700 dark:text-slate-300">
-                <div className="flex items-center gap-2 text-slate-900 dark:text-slate-200">
-                  <User className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                  <span className="font-bold">{order.customerInfo?.name}</span>
+            <div className="p-4 rounded-xl bg-surface-elevated border hairline-border space-y-3 text-sm">
+              <h3 className="font-bold text-slate-900 dark:text-zinc-100 text-sm flex items-center gap-2">
+                <MapPin className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" aria-hidden="true" />
+                <span>Thông tin nhận hàng</span>
+              </h3>
+              <div className="space-y-2 text-slate-700 dark:text-zinc-300">
+                <div className="flex items-center gap-2 text-slate-900 dark:text-zinc-100">
+                  <User className="w-4 h-4 text-slate-500 dark:text-zinc-400 shrink-0" aria-hidden="true" />
+                  <span className="font-semibold">{order.customerInfo?.name}</span>
                 </div>
                 <div className="flex items-center gap-2 font-medium">
-                  <Phone className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                  <span>{order.customerInfo?.phone}</span>
+                  <Phone className="w-4 h-4 text-slate-500 dark:text-zinc-400 shrink-0" aria-hidden="true" />
+                  <span className="tabular-nums">{order.customerInfo?.phone}</span>
                 </div>
                 <div className="flex items-start gap-2 font-medium">
-                  <MapPin className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 mt-0.5" />
-                  <span>{order.customerInfo?.address}</span>
+                  <MapPin className="w-4 h-4 text-slate-500 dark:text-zinc-400 mt-0.5 shrink-0" aria-hidden="true" />
+                  <span className="break-words">{order.customerInfo?.address}</span>
                 </div>
                 {order.customerInfo?.note && (
-                  <p className="italic text-slate-600 dark:text-slate-400 text-[11px] pt-1">
+                  <p className="italic text-slate-600 dark:text-zinc-400 text-xs pt-1">
                     Ghi chú: &quot;{order.customerInfo.note}&quot;
                   </p>
                 )}
@@ -410,32 +489,38 @@ function OrderTrackingContent() {
             </div>
 
             {/* Payment info */}
-            <div className="p-4 rounded-xl bg-surface-elevated border hairline-border surface-bevel space-y-3 text-xs font-mono">
-              <h4 className="font-bold text-slate-900 dark:text-white uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                <CreditCard className="w-4 h-4 text-slate-900 dark:text-black" />
-                <span>Thanh Toán & Hóa Đơn</span>
-              </h4>
-              <div className="space-y-1.5 text-slate-700 dark:text-slate-300 font-medium">
-                <div className="flex justify-between">
-                  <span className="text-slate-600 dark:text-slate-400">Hình thức:</span>
-                  <span className="font-bold text-slate-900 dark:text-slate-200">
-                    {order.paymentMethod === 'ONLINE' ? 'Trực tuyến (VNPAY / QR)' : 'COD (Tiền mặt khi nhận)'}
+            <div className="p-4 rounded-xl bg-surface-elevated border hairline-border space-y-3 text-sm">
+              <h3 className="font-bold text-slate-900 dark:text-zinc-100 text-sm flex items-center gap-2">
+                <CreditCard className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" aria-hidden="true" />
+                <span>Thanh toán &amp; hóa đơn</span>
+              </h3>
+              <div className="space-y-2 text-slate-700 dark:text-zinc-300 font-medium">
+                <div className="flex flex-wrap justify-between gap-2">
+                  <span className="text-slate-600 dark:text-zinc-400">Hình thức:</span>
+                  <span className="font-semibold text-slate-900 dark:text-zinc-100">
+                    {order.paymentMethod === 'ONLINE'
+                      ? 'Trực tuyến (VNPAY / VietQR)'
+                      : 'COD (Tiền mặt khi nhận)'}
                   </span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600 dark:text-slate-400">Trạng thái thanh toán:</span>
+                <div className="flex flex-wrap justify-between gap-2">
+                  <span className="text-slate-600 dark:text-zinc-400">Trạng thái thanh toán:</span>
                   <span
-                    className={`font-bold ${
-                      order.paymentStatus === 'paid' ? 'text-emerald-700 dark:text-signal-emerald' : 'text-amber-700 dark:text-signal-amber'
+                    className={`font-semibold ${
+                      order.paymentStatus === 'paid'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-amber-700 dark:text-amber-400'
                     }`}
                   >
                     {order.paymentStatus === 'paid' ? 'Đã thanh toán' : 'Chưa thanh toán'}
                   </span>
                 </div>
                 {order.vnpayTransactionNo && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-600 dark:text-slate-400">Mã giao dịch VNPAY:</span>
-                    <span className="font-mono font-bold text-slate-950 dark:text-white">{order.vnpayTransactionNo}</span>
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <span className="text-slate-600 dark:text-zinc-400">Mã giao dịch VNPAY:</span>
+                    <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-zinc-100">
+                      {order.vnpayTransactionNo}
+                    </span>
                   </div>
                 )}
               </div>
@@ -444,29 +529,33 @@ function OrderTrackingContent() {
 
           {/* Items Table */}
           <div className="space-y-3">
-            <h4 className="font-mono font-bold text-slate-900 dark:text-white text-xs uppercase tracking-wider">
-              Danh Sách Mặt Hàng Trong Đơn ({order.items?.length})
-            </h4>
-            <div className="rounded-xl border hairline-border surface-bevel overflow-hidden divide-y hairline-border bg-surface-card">
-              {order.items?.map((item: any, i: number) => (
-                <div key={i} className="p-3.5 flex items-center justify-between gap-4 text-xs font-mono">
-                  <div className="flex items-center gap-3">
+            <h3 className="font-bold text-slate-900 dark:text-zinc-100 text-sm">
+              Danh sách sản phẩm trong đơn ({order.items?.length || 0})
+            </h3>
+            <div className="rounded-xl border hairline-border overflow-hidden divide-y hairline-border bg-surface-card">
+              {order.items?.map((item, i) => (
+                <div key={i} className="p-3.5 sm:p-4 flex items-center justify-between gap-3 text-sm">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
                     <div className="relative w-12 h-12 rounded-lg overflow-hidden flex-shrink-0 bg-surface-elevated border hairline-border">
-                      <Image
-                        src={item.image || 'https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?auto=format&fit=crop&w=150&q=80'}
+                      <SafeImage
+                        src={item.image}
+                        fallbackSrc="https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?auto=format&fit=crop&w=150&q=80"
                         alt={item.name}
                         fill
+                        sizes="48px"
                         className="object-cover"
                       />
                     </div>
-                    <div>
-                      <p className="font-bold text-slate-900 dark:text-slate-200 font-sans">{item.name}</p>
-                      <p className="text-slate-600 dark:text-slate-400 tabular-nums font-medium">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900 dark:text-zinc-100 truncate">
+                        {item.name}
+                      </p>
+                      <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400 tabular-nums">
                         {formatVND(item.price)} × {item.quantity}
                       </p>
                     </div>
                   </div>
-                  <span className="font-black tabular-nums text-slate-950 dark:text-white">
+                  <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-zinc-100 shrink-0">
                     {formatVND(item.price * item.quantity)}
                   </span>
                 </div>
@@ -475,13 +564,32 @@ function OrderTrackingContent() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmModalOpen}
+        title="Xác nhận đã nhận được hàng?"
+        description="Vui lòng chỉ xác nhận khi bạn đã nhận đầy đủ kiện hàng và kiểm tra sản phẩm đúng như đặt mua."
+        confirmLabel="Xác nhận hoàn tất"
+        cancelLabel="Chưa nhận"
+        loading={confirmingReceipt}
+        onConfirm={executeConfirmReceipt}
+        onCancel={() => {
+          if (!confirmingReceipt) setConfirmModalOpen(false);
+        }}
+      />
     </div>
   );
 }
 
 export default function OrderTrackingPage() {
   return (
-    <Suspense fallback={<div className="p-12 text-center text-sm font-mono">Đang tải trang tra cứu...</div>}>
+    <Suspense
+      fallback={
+        <div className="p-12 text-center text-sm text-slate-600 dark:text-zinc-400 font-sans">
+          Đang tải trang tra cứu...
+        </div>
+      }
+    >
       <OrderTrackingContent />
     </Suspense>
   );

@@ -13,7 +13,8 @@ import {
   RotateCcw,
   Eye,
   EyeOff,
-  Sparkles,
+  Info,
+  Loader2,
 } from 'lucide-react';
 import { fetchApi } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
@@ -63,8 +64,8 @@ export default function ForgotPasswordPage() {
     setSuccessMsg(null);
 
     const cleanEmail = email.trim();
-    if (!cleanEmail) {
-      setErrorMsg('Vui lòng nhập địa chỉ email');
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setErrorMsg('Vui lòng nhập địa chỉ email hợp lệ');
       return;
     }
 
@@ -76,6 +77,7 @@ export default function ForgotPasswordPage() {
       });
 
       if (res.success) {
+        setEmail(cleanEmail);
         setStep(2);
         setCountdown(60);
         setSuccessMsg(
@@ -136,8 +138,9 @@ export default function ForgotPasswordPage() {
       return;
     }
 
-    if (newPassword.length < 6) {
-      setErrorMsg('Mật khẩu mới phải có tối thiểu 6 ký tự');
+    const trimmedNewPassword = newPassword.trim();
+    if (!trimmedNewPassword || trimmedNewPassword.length < 6) {
+      setErrorMsg('Mật khẩu mới phải có tối thiểu 6 ký tự và không chỉ gồm khoảng trắng');
       return;
     }
 
@@ -189,16 +192,16 @@ export default function ForgotPasswordPage() {
   };
 
   return (
-    <div className="max-w-md mx-auto px-4 py-12 space-y-6">
+    <div className="max-w-md mx-auto px-4 py-12 space-y-6 font-sans">
       {/* Header */}
-      <div className="text-center space-y-2">
-        <div className="w-12 h-12 rounded-2xl bg-slate-900 dark:bg-surface-elevated hairline-border mx-auto flex items-center justify-center text-white shadow-lg">
-          <KeyRound className="w-6 h-6 text-signal-cyan" />
+      <div className="text-center space-y-2.5">
+        <div className="w-12 h-12 rounded-xl bg-sky-700/10 dark:bg-sky-400/15 border border-sky-700/20 dark:border-sky-400/25 text-sky-700 dark:text-sky-400 mx-auto flex items-center justify-center">
+          <KeyRound className="w-6 h-6" aria-hidden="true" />
         </div>
-        <h1 className="text-2xl font-black text-slate-900 dark:text-white">
-          {step === 1 ? 'Quên Mật Khẩu' : 'Đặt Lại Mật Khẩu'}
+        <h1 className="text-2xl font-extrabold text-slate-900 dark:text-zinc-100 tracking-tight">
+          {step === 1 ? 'Quên mật khẩu' : 'Đặt lại mật khẩu'}
         </h1>
-        <p className="text-xs text-slate-600 dark:text-slate-400 font-medium max-w-xs mx-auto">
+        <p className="text-sm text-slate-600 dark:text-zinc-400 font-medium max-w-xs mx-auto">
           {step === 1
             ? 'Nhập địa chỉ email đăng ký để nhận mã OTP lấy lại tài khoản'
             : `Nhập mã xác thực OTP 6 số đã được gửi đến email ${email}`}
@@ -207,15 +210,21 @@ export default function ForgotPasswordPage() {
 
       {/* Notifications */}
       {errorMsg && (
-        <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 font-semibold flex items-center gap-2.5">
-          <ShieldAlert className="w-4 h-4 flex-shrink-0 text-rose-600 dark:text-rose-400" />
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-sm text-rose-700 dark:text-rose-300 font-medium flex items-center gap-2.5"
+        >
+          <ShieldAlert className="w-4 h-4 flex-shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {successMsg && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300 font-semibold flex items-center gap-2.5">
-          <CheckCircle2 className="w-4 h-4 flex-shrink-0 text-emerald-600 dark:text-emerald-400" />
+        <div
+          role="status"
+          className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-sm text-emerald-700 dark:text-emerald-300 font-medium flex items-center gap-2.5"
+        >
+          <CheckCircle2 className="w-4 h-4 flex-shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
           <span>{successMsg}</span>
         </div>
       )}
@@ -223,26 +232,32 @@ export default function ForgotPasswordPage() {
       {/* Step 1: Request OTP Form */}
       {step === 1 && (
         <form
+          noValidate
           onSubmit={handleRequestOtp}
-          className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-xl space-y-5"
+          className="rounded-xl border hairline-border bg-surface-card surface-bevel p-6 sm:p-8 shadow-sm space-y-5"
         >
           <div>
-            <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
+            <label
+              htmlFor="forgot-email"
+              className="block text-sm font-semibold text-slate-800 dark:text-zinc-200 mb-1.5"
+            >
               Email tài khoản của bạn
             </label>
             <div className="relative">
               <input
+                id="forgot-email"
                 type="email"
                 required
                 autoFocus
+                autoComplete="email"
                 placeholder="email@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full pl-9 pr-3.5 py-2.5 text-xs font-medium rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-slate-500 dark:focus:border-signal-cyan font-mono"
+                className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 text-base sm:text-sm font-sans font-medium rounded-lg bg-surface-elevated border hairline-border text-slate-900 dark:text-zinc-100 placeholder:text-slate-600 dark:placeholder:text-zinc-400 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400 focus:ring-2 focus:ring-sky-500/20"
               />
-              <Mail className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Mail className="w-4 h-4 text-slate-500 dark:text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
             </div>
-            <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="mt-1.5 text-xs text-slate-600 dark:text-zinc-400">
               Hệ thống sẽ gửi mã xác thực OTP 6 số đến email này để xác nhận danh tính.
             </p>
           </div>
@@ -250,25 +265,28 @@ export default function ForgotPasswordPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100 font-bold text-xs flex items-center justify-center gap-2 shadow-md disabled:opacity-50 transition-all"
+            className="w-full min-h-[44px] py-2.5 px-4 rounded-lg bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 font-sans font-semibold text-sm flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 transition-colors"
           >
             {loading ? (
-              <span>Đang gửi mã...</span>
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                <span>Đang gửi mã...</span>
+              </>
             ) : (
               <>
-                <Sparkles className="w-4 h-4 text-signal-cyan dark:text-cyan-600" />
-                <span>Gửi Mã Xác Thực OTP</span>
+                <Mail className="w-4 h-4" aria-hidden="true" />
+                <span>Gửi mã xác thực OTP</span>
               </>
             )}
           </button>
 
-          <div className="pt-2 text-center text-xs text-slate-600 dark:text-slate-400 font-medium">
+          <div className="pt-2 text-center text-sm text-slate-600 dark:text-zinc-400 font-medium">
             <Link
               href="/auth/login"
-              className="inline-flex items-center gap-1.5 font-bold text-slate-950 dark:text-white hover:underline"
+              className="inline-flex items-center gap-1.5 font-semibold text-sky-700 dark:text-sky-400 hover:underline min-h-[40px]"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Quay lại trang Đăng Nhập</span>
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              <span>Quay lại trang đăng nhập</span>
             </Link>
           </div>
         </form>
@@ -277,14 +295,15 @@ export default function ForgotPasswordPage() {
       {/* Step 2: Verify OTP and Enter New Password Form */}
       {step === 2 && (
         <form
+          noValidate
           onSubmit={handleResetPassword}
-          className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-xl space-y-4"
+          className="rounded-xl border hairline-border bg-surface-card surface-bevel p-6 sm:p-8 shadow-sm space-y-4"
         >
           {/* Email Info Bar */}
-          <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/60 text-xs">
-            <div className="flex items-center gap-2 truncate">
-              <Mail className="w-3.5 h-3.5 text-slate-500 flex-shrink-0" />
-              <span className="font-mono font-medium text-slate-700 dark:text-slate-300 truncate">
+          <div className="flex items-center justify-between gap-2 p-3 rounded-lg bg-surface-elevated border hairline-border text-sm">
+            <div className="flex items-center gap-2 min-w-0">
+              <Mail className="w-4 h-4 text-slate-500 dark:text-zinc-400 flex-shrink-0" aria-hidden="true" />
+              <span className="font-sans font-medium text-slate-800 dark:text-zinc-200 truncate">
                 {email}
               </span>
             </div>
@@ -298,7 +317,7 @@ export default function ForgotPasswordPage() {
                 setErrorMsg(null);
                 setSuccessMsg(null);
               }}
-              className="text-[11px] font-bold text-cyan-600 dark:text-signal-cyan hover:underline flex-shrink-0 ml-2"
+              className="text-xs sm:text-sm font-semibold text-sky-700 dark:text-sky-400 hover:underline flex-shrink-0 min-h-[40px] inline-flex items-center"
             >
               Thay đổi email
             </button>
@@ -306,14 +325,18 @@ export default function ForgotPasswordPage() {
 
           {/* OTP Input */}
           <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-bold text-slate-800 dark:text-slate-200">
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label
+                htmlFor="forgot-otp"
+                className="text-sm font-semibold text-slate-800 dark:text-zinc-200"
+              >
                 Mã xác thực OTP (6 chữ số)
               </label>
-              <span className="text-[10px] text-slate-500 dark:text-slate-400">Hiệu lực 10 phút</span>
+              <span className="text-xs text-slate-600 dark:text-zinc-400">Hiệu lực 10 phút</span>
             </div>
             <div className="relative">
               <input
+                id="forgot-otp"
                 type="text"
                 inputMode="numeric"
                 autoComplete="one-time-code"
@@ -326,110 +349,134 @@ export default function ForgotPasswordPage() {
                   const val = e.target.value.replace(/\D/g, '').slice(0, 6);
                   setOtp(val);
                 }}
-                className="w-full text-center tracking-[0.5em] text-lg font-black py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-300 dark:placeholder:text-slate-600 focus:outline-none focus:border-slate-500 dark:focus:border-signal-cyan font-mono"
+                className="w-full min-h-[44px] text-center tracking-[0.35em] sm:tracking-[0.5em] text-lg font-mono tabular-nums font-bold py-2.5 px-3 rounded-lg bg-surface-elevated border hairline-border text-slate-900 dark:text-zinc-100 placeholder:text-slate-600 dark:placeholder:text-zinc-400 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400 focus:ring-2 focus:ring-sky-500/20"
               />
             </div>
           </div>
 
           {/* New Password */}
           <div>
-            <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
+            <label
+              htmlFor="forgot-new-password"
+              className="block text-sm font-semibold text-slate-800 dark:text-zinc-200 mb-1.5"
+            >
               Mật khẩu mới
             </label>
             <div className="relative">
               <input
+                id="forgot-new-password"
                 type={showPassword ? 'text' : 'password'}
                 required
+                autoComplete="new-password"
                 placeholder="Tối thiểu 6 ký tự"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full pl-9 pr-10 py-2.5 text-xs font-medium rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-slate-500 dark:focus:border-signal-cyan"
+                className="w-full min-h-[44px] pl-10 pr-12 py-2.5 text-base sm:text-sm font-sans font-medium rounded-lg bg-surface-elevated border hairline-border text-slate-900 dark:text-zinc-100 placeholder:text-slate-600 dark:placeholder:text-zinc-400 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400 focus:ring-2 focus:ring-sky-500/20"
               />
-              <Key className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Key className="w-4 h-4 text-slate-500 dark:text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                aria-label={showPassword ? 'Ẩn mật khẩu mới' : 'Hiện mật khẩu mới'}
+                aria-pressed={showPassword}
+                className="w-10 h-10 rounded-lg absolute right-1 top-1/2 -translate-y-1/2 inline-flex items-center justify-center text-slate-500 hover:text-slate-800 dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors"
               >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                {showPassword ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
               </button>
             </div>
           </div>
 
           {/* Confirm New Password */}
           <div>
-            <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
+            <label
+              htmlFor="forgot-confirm-password"
+              className="block text-sm font-semibold text-slate-800 dark:text-zinc-200 mb-1.5"
+            >
               Xác nhận mật khẩu mới
             </label>
             <div className="relative">
               <input
+                id="forgot-confirm-password"
                 type={showConfirmPassword ? 'text' : 'password'}
                 required
+                autoComplete="new-password"
                 placeholder="Nhập lại mật khẩu mới"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full pl-9 pr-10 py-2.5 text-xs font-medium rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-slate-500 dark:focus:border-signal-cyan"
+                className="w-full min-h-[44px] pl-10 pr-12 py-2.5 text-base sm:text-sm font-sans font-medium rounded-lg bg-surface-elevated border hairline-border text-slate-900 dark:text-zinc-100 placeholder:text-slate-600 dark:placeholder:text-zinc-400 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400 focus:ring-2 focus:ring-sky-500/20"
               />
-              <Key className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Key className="w-4 h-4 text-slate-500 dark:text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
               <button
                 type="button"
                 onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                aria-label={showConfirmPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'}
+                aria-pressed={showConfirmPassword}
+                className="w-10 h-10 rounded-lg absolute right-1 top-1/2 -translate-y-1/2 inline-flex items-center justify-center text-slate-500 hover:text-slate-800 dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors"
               >
-                {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                {showConfirmPassword ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
               </button>
             </div>
           </div>
 
           {/* Resend Code Button & Countdown */}
           <div className="flex items-center justify-between pt-1">
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            <span className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400">
               Không nhận được mã?
             </span>
             {countdown > 0 ? (
-              <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-                Gửi lại sau <strong className="font-mono text-slate-700 dark:text-slate-300">{countdown}s</strong>
+              <span className="text-xs sm:text-sm font-medium text-slate-600 dark:text-zinc-400">
+                Gửi lại sau{' '}
+                <strong className="font-mono tabular-nums text-slate-800 dark:text-zinc-200">
+                  {countdown}s
+                </strong>
               </span>
             ) : (
               <button
                 type="button"
                 onClick={handleResendOtp}
                 disabled={resending}
-                className="text-[11px] font-bold text-cyan-600 dark:text-signal-cyan hover:underline inline-flex items-center gap-1 disabled:opacity-50"
+                className="text-xs sm:text-sm font-semibold text-sky-700 dark:text-sky-400 hover:underline inline-flex items-center gap-1.5 disabled:opacity-50 min-h-[40px]"
               >
-                <RotateCcw className="w-3 h-3" />
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{resending ? 'Đang gửi...' : 'Gửi lại mã OTP'}</span>
               </button>
             )}
           </div>
 
           {/* Spam Folder Tip Box */}
-          <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/40 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
-            💡 <strong>Mẹo:</strong> Nếu không thấy thư trong Hộp thư đến, bạn vui lòng kiểm tra thư mục <strong>Thư rác (Spam)</strong> hoặc tab <strong>Cập nhật / Quảng cáo</strong> trên Gmail.
+          <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/40 text-xs sm:text-sm text-amber-800 dark:text-amber-300 leading-relaxed flex items-start gap-2.5">
+            <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+            <span>
+              <strong>Mẹo:</strong> Nếu không thấy thư trong Hộp thư đến, bạn vui lòng kiểm tra thư mục{' '}
+              <strong>Thư rác (Spam)</strong> hoặc tab <strong>Cập nhật / Quảng cáo</strong> trên Gmail.
+            </span>
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100 font-bold text-xs flex items-center justify-center gap-2 shadow-md disabled:opacity-50 transition-all mt-2"
+            className="w-full min-h-[44px] py-2.5 px-4 rounded-lg bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 font-sans font-semibold text-sm flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 transition-colors mt-2"
           >
             {loading ? (
-              <span>Đang xử lý đặt lại...</span>
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                <span>Đang xử lý đặt lại...</span>
+              </>
             ) : (
               <>
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 dark:text-emerald-600" />
-                <span>Đặt Lại Mật Khẩu & Đăng Nhập</span>
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                <span>Đặt lại mật khẩu &amp; đăng nhập</span>
               </>
             )}
           </button>
 
-          <div className="pt-2 text-center text-xs text-slate-600 dark:text-slate-400 font-medium">
+          <div className="pt-2 text-center text-sm text-slate-600 dark:text-zinc-400 font-medium">
             <Link
               href="/auth/login"
-              className="inline-flex items-center gap-1.5 font-bold text-slate-950 dark:text-white hover:underline"
+              className="inline-flex items-center gap-1.5 font-semibold text-sky-700 dark:text-sky-400 hover:underline min-h-[40px]"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Quay lại trang Đăng Nhập</span>
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              <span>Quay lại trang đăng nhập</span>
             </Link>
           </div>
         </form>

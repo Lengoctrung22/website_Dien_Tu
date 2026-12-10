@@ -3,32 +3,52 @@
 @tailwind utilities;
 
 :root {
-  --background: #ffffff;
+  color-scheme: light;
+  --background: #f8fafc;
   --foreground: #0f172a;
   --card: #ffffff;
   --card-border: #e2e8f0;
-  --surface-canvas: 255 255 255;
+  --surface-canvas: 248 250 252;
   --surface-card: 255 255 255;
-  --surface-elevated: 248 250 252;
-  --surface-subtle: 241 245 249;
+  --surface-elevated: 241 245 249;
+  --surface-subtle: 226 232 240;
+  --foreground-rgb: 15 23 42;
+  --foreground-muted: 71 85 105;
+  --accent: 2 132 199;
+  --accent-hover: 3 105 161;
+  --accent-foreground: 255 255 255;
+  --scrollbar-track: #f1f5f9;
+  --scrollbar-thumb: #cbd5e1;
+  --scrollbar-thumb-hover: #94a3b8;
 }
 
 .dark {
+  color-scheme: dark;
   --background: #09090b;
   --foreground: #f4f4f5;
   --card: #121215;
-  --card-border: #27272a;
+  --card-border: rgba(255, 255, 255, 0.1);
   --surface-canvas: 9 9 11;
   --surface-card: 18 18 21;
   --surface-elevated: 24 24 27;
   --surface-subtle: 39 39 42;
+  --foreground-rgb: 244 244 245;
+  --foreground-muted: 161 161 170;
+  --accent: 56 189 248;
+  --accent-hover: 125 211 252;
+  --accent-foreground: 9 9 11;
+  --scrollbar-track: #18181b;
+  --scrollbar-thumb: #3f3f46;
+  --scrollbar-thumb-hover: #52525b;
 }
 
-body {
-  background-color: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-plus-jakarta), -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-  overflow-x: hidden;
+@layer base {
+  body {
+    background-color: rgb(var(--surface-canvas));
+    color: rgb(var(--foreground-rgb));
+    font-family: var(--font-plus-jakarta), system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+    overflow-x: hidden;
+  }
 }
 
 /* Custom modern scrollbar */
@@ -38,26 +58,26 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.6);
+  background: var(--scrollbar-track);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: var(--scrollbar-thumb);
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: var(--scrollbar-thumb-hover);
 }
 
 /* Taste UI Glass, Hairline & Surface Bevel Utilities */
 .hairline-border {
-  border-color: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.1);
   border-style: solid;
 }
 
 :root:not(.dark) .hairline-border {
-  border-color: rgba(15, 23, 42, 0.12);
+  border-color: #e2e8f0;
 }
 
 .hairline-border:not([class*="border-t"]):not([class*="border-b"]):not([class*="border-l"]):not([class*="border-r"]):not([class*="border-x"]):not([class*="border-y"]) {
@@ -66,30 +86,38 @@ body {
 
 .hairline-border.divide-y > :not([hidden]) ~ :not([hidden]),
 .divide-hairline > :not([hidden]) ~ :not([hidden]) {
-  border-color: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.1);
 }
 
 :root:not(.dark) .hairline-border.divide-y > :not([hidden]) ~ :not([hidden]),
 :root:not(.dark) .divide-hairline > :not([hidden]) ~ :not([hidden]) {
-  border-color: rgba(15, 23, 42, 0.12);
+  border-color: #e2e8f0;
 }
 
 .surface-bevel {
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
 }
 
 :root:not(.dark) .surface-bevel {
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.8), 0 1px 2px 0 rgba(15, 23, 42, 0.05);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.8), 0 1px 2px 0 rgba(15, 23, 42, 0.04);
 }
 
 .glass-card {
-  background: rgba(18, 18, 21, 0.75);
+  background: rgba(18, 18, 21, 0.78);
   backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .glass-card-light {
-  background: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.88);
   backdrop-filter: blur(12px);
-  border: 1px solid rgba(0, 0, 0, 0.06);
+  border: 1px solid #e2e8f0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
 }

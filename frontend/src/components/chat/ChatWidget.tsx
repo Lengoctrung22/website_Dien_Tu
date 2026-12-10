@@ -1,21 +1,22 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import {
   X,
   Send,
   Trash2,
-  Bot,
-  Sparkles,
+  MessageSquare,
   ExternalLink,
   ChevronDown,
   RotateCcw,
   AlertTriangle,
+  Loader2,
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { formatVND } from '@/lib/utils';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import { formatVND, normalizeImageUrl, DEFAULT_PRODUCT_IMAGE } from '@/lib/utils';
 import { fetchApi } from '@/lib/api';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 
 export interface RecommendedProduct {
   name: string;
@@ -50,25 +51,105 @@ const INITIAL_GREETING: ChatMessage = {
   id: 'initial-greeting',
   role: 'assistant',
   content:
-    'Xin chào! Tôi là **Chuyên gia Công nghệ AI của TechGear Pro** 🤖\n\nTôi sẵn sàng tư vấn chọn mua **màn hình OLED**, **chuột siêu nhẹ**, **bàn phím cơ Hall Effect** hoặc giải đáp chính sách bảo hành 24 tháng. Bạn đang tìm kiếm thiết bị nào?',
+    'Xin chào! Tôi là **Tư vấn viên sản phẩm của TechGear Pro**.\n\nTôi sẵn sàng hỗ trợ bạn chọn **màn hình OLED**, **chuột siêu nhẹ**, **bàn phím cơ Hall Effect** hoặc giải đáp chính sách bảo hành 24 tháng. Bạn đang tìm kiếm thiết bị nào?',
   timestamp: 0,
 };
+
+let messageSequence = 0;
+
+function createChatMessage(
+  role: 'user' | 'assistant',
+  content: string,
+  extra?: Pick<ChatMessage, 'recommendedProducts' | 'isError'>
+): ChatMessage {
+  const uniqueId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `${role}-${crypto.randomUUID()}`
+      : `${role}-${++messageSequence}-${Date.now()}`;
+
+  return {
+    id: uniqueId,
+    role,
+    content,
+    timestamp: Date.now(),
+    ...extra,
+  };
+}
+
+function loadSavedMessages(): ChatMessage[] {
+  if (typeof window === 'undefined') {
+    return [INITIAL_GREETING];
+  }
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) {
+        const valid = parsed
+          .filter(
+            (m): m is Record<string, unknown> =>
+              Boolean(m) &&
+              typeof m === 'object' &&
+              ((m as Record<string, unknown>).role === 'user' ||
+                (m as Record<string, unknown>).role === 'assistant') &&
+              typeof (m as Record<string, unknown>).content === 'string' &&
+              ((m as Record<string, unknown>).content as string).length > 0
+          )
+          .map((m, idx): ChatMessage => ({
+            id: typeof m.id === 'string' && m.id ? m.id : `restored-${idx}`,
+            role: m.role as 'user' | 'assistant',
+            content: m.content as string,
+            timestamp:
+              typeof m.timestamp === 'number' && Number.isFinite(m.timestamp)
+                ? m.timestamp
+                : 0,
+            ...(Array.isArray(m.recommendedProducts)
+              ? {
+                  recommendedProducts: m.recommendedProducts.filter(
+                    (p): p is RecommendedProduct =>
+                      Boolean(p) &&
+                      typeof p === 'object' &&
+                      typeof (p as RecommendedProduct).slug === 'string' &&
+                      typeof (p as RecommendedProduct).name === 'string'
+                  ),
+                }
+              : {}),
+            ...(typeof m.isError === 'boolean' ? { isError: m.isError } : {}),
+          }));
+        if (valid.length > 0) {
+          return valid;
+        }
+      }
+    }
+  } catch {
+    // LocalStorage unavailable or parse error, keep default
+  }
+  return [INITIAL_GREETING];
+}
+
+const emptySubscribe = () => () => {};
+
+function useIsMounted() {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+}
 
 // Safe, high-contrast markdown renderer for chat bubbles
 function ChatMarkdown({ content, isUser }: { content: string; isUser?: boolean }) {
   const lines = content.split('\n');
 
   return (
-    <div className="space-y-1.5 leading-relaxed text-sm">
+    <div className="space-y-1.5 leading-relaxed text-sm font-sans min-w-0 break-words [overflow-wrap:anywhere]">
       {lines.map((line, lineIdx) => {
         const trimmed = line.trim();
         if (!trimmed) {
           return <div key={lineIdx} className="h-1.5" />;
         }
 
-        // Bullet point check: - or *
         const isBullet = trimmed.startsWith('- ') || trimmed.startsWith('* ');
-        // Numbered list check: 1. 2. etc.
         const numMatch = !isBullet && trimmed.match(/^(\d+)\.\s+(.*)/);
         const isNumber = Boolean(numMatch);
 
@@ -81,8 +162,8 @@ function ChatMarkdown({ content, isUser }: { content: string; isUser?: boolean }
             <span
               className={
                 isUser
-                  ? 'text-white/80 mt-1 text-xs select-none'
-                  : 'text-cyan-600 dark:text-cyan-400 mt-1 text-xs select-none'
+                  ? 'text-white/85 mt-1 text-xs select-none'
+                  : 'text-sky-700 dark:text-sky-400 mt-1 text-xs select-none'
               }
             >
               •
@@ -94,8 +175,8 @@ function ChatMarkdown({ content, isUser }: { content: string; isUser?: boolean }
             <span
               className={
                 isUser
-                  ? 'text-white/90 text-xs font-bold font-mono mt-0.5 shrink-0'
-                  : 'text-cyan-700 dark:text-cyan-400 text-xs font-bold font-mono mt-0.5 shrink-0'
+                  ? 'text-white/90 text-xs font-bold tabular-nums mt-0.5 shrink-0'
+                  : 'text-sky-700 dark:text-sky-400 text-xs font-bold tabular-nums mt-0.5 shrink-0'
               }
             >
               {numMatch[1]}.
@@ -103,7 +184,6 @@ function ChatMarkdown({ content, isUser }: { content: string; isUser?: boolean }
           );
         }
 
-        // Parse inline **bold**, `code`, and markdown links [label](url)
         const parts: React.ReactNode[] = [];
         let cursor = 0;
         const regex = /(\*\*(.+?)\*\*)|(`(.+?)`)|(\[([^\]]+)\]\(([^)]+)\))/g;
@@ -115,38 +195,34 @@ function ChatMarkdown({ content, isUser }: { content: string; isUser?: boolean }
           }
 
           if (match[1]) {
-            // **bold**
             parts.push(
               <strong
                 key={`${lineIdx}-${match.index}`}
                 className={
                   isUser
-                    ? 'font-extrabold text-white underline decoration-white/30'
-                    : 'font-bold text-cyan-700 dark:text-cyan-300'
+                    ? 'font-bold text-white'
+                    : 'font-bold text-slate-900 dark:text-zinc-100'
                 }
               >
                 {match[2]}
               </strong>
             );
           } else if (match[3]) {
-            // `code`
             parts.push(
               <code
                 key={`${lineIdx}-${match.index}`}
                 className={
                   isUser
-                    ? 'px-1.5 py-0.5 rounded text-xs font-mono bg-white/20 text-white border border-white/30'
-                    : 'px-1.5 py-0.5 rounded text-xs font-mono bg-slate-100 text-cyan-800 dark:bg-slate-900 dark:text-cyan-300 border border-slate-200 dark:border-slate-700'
+                    ? 'px-1.5 py-0.5 rounded text-xs font-mono bg-sky-900/75 text-white'
+                    : 'px-1.5 py-0.5 rounded text-xs font-mono bg-surface-elevated text-sky-700 dark:text-sky-300 border hairline-border'
                 }
               >
                 {match[4]}
               </code>
             );
           } else if (match[5]) {
-            // [label](url)
             const label = match[6];
             const rawUrl = match[7].trim();
-            // Sanitize URL (reject protocol-relative URLs like //evil.com)
             const isSafeUrl =
               (rawUrl.startsWith('/') && !rawUrl.startsWith('//')) ||
               rawUrl.startsWith('https://') ||
@@ -162,8 +238,8 @@ function ChatMarkdown({ content, isUser }: { content: string; isUser?: boolean }
                   rel={isInternal ? undefined : 'noopener noreferrer'}
                   className={
                     isUser
-                      ? 'underline font-semibold text-white hover:text-white/80'
-                      : 'underline font-semibold text-cyan-600 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300'
+                      ? 'underline font-semibold text-white hover:text-white/85 break-all [overflow-wrap:anywhere]'
+                      : 'underline font-semibold text-sky-700 dark:text-sky-400 hover:text-sky-800 dark:hover:text-sky-300 break-all [overflow-wrap:anywhere]'
                   }
                 >
                   {label}
@@ -182,48 +258,42 @@ function ChatMarkdown({ content, isUser }: { content: string; isUser?: boolean }
 
         if (isBullet || isNumber) {
           return (
-            <div key={lineIdx} className="flex items-start gap-2 ml-1">
+            <div key={lineIdx} className="flex items-start gap-2 ml-1 min-w-0">
               {prefixNode}
-              <div className="flex-1">{parts}</div>
+              <div className="flex-1 min-w-0 break-words [overflow-wrap:anywhere]">{parts}</div>
             </div>
           );
         }
 
-        return <p key={lineIdx}>{parts}</p>;
+        return (
+          <p key={lineIdx} className="break-words [overflow-wrap:anywhere]">
+            {parts}
+          </p>
+        );
       })}
     </div>
   );
 }
 
 export default function ChatWidget() {
+  const isMounted = useIsMounted();
+  const shouldReduceMotion = useReducedMotion();
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([INITIAL_GREETING]);
+  const [messages, setMessages] = useState<ChatMessage[]>(loadSavedMessages);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [showTooltip, setShowTooltip] = useState(true);
   const [hasUnread, setHasUnread] = useState(false);
-  const [isMounted, setIsMounted] = useState(false);
+  const [isConfirmingClear, setIsConfirmingClear] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const widgetContainerRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const isOpenRef = useRef(isOpen);
 
-  // Mark client mounted and load chat history from localStorage
   useEffect(() => {
-    setIsMounted(true);
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setMessages(parsed);
-        }
-      }
-    } catch {
-      // LocalStorage unavailable or parse error, keep default
-    }
-  }, []);
+    isOpenRef.current = isOpen;
+  }, [isOpen]);
 
   // Sync chat history to localStorage (keep last 30 messages max)
   useEffect(() => {
@@ -245,12 +315,14 @@ export default function ChatWidget() {
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isConfirmingClear) return;
       if (e.key === 'Escape') {
         setIsOpen(false);
       }
     };
 
     const handleClickOutside = (e: MouseEvent) => {
+      if (isConfirmingClear) return;
       if (
         widgetContainerRef.current &&
         !widgetContainerRef.current.contains(e.target as Node)
@@ -266,9 +338,9 @@ export default function ChatWidget() {
       window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [isOpen]);
+  }, [isOpen, isConfirmingClear]);
 
-  // Cleanup pending AI request on unmount
+  // Cleanup pending request on unmount
   useEffect(() => {
     return () => {
       if (abortControllerRef.current) {
@@ -281,49 +353,55 @@ export default function ChatWidget() {
   useEffect(() => {
     if (isOpen) {
       const timer = setTimeout(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        messagesEndRef.current?.scrollIntoView({
+          behavior: shouldReduceMotion ? 'auto' : 'smooth',
+        });
       }, 80);
       return () => clearTimeout(timer);
     }
-  }, [messages, isOpen, isLoading]);
+  }, [messages, isOpen, isLoading, shouldReduceMotion]);
 
   // Focus input when opened
   useEffect(() => {
     if (isOpen) {
-      setHasUnread(false);
-      setShowTooltip(false);
       const timer = setTimeout(() => {
         inputRef.current?.focus();
-      }, 200);
+      }, 150);
       return () => clearTimeout(timer);
     }
   }, [isOpen]);
+
+  const toggleChat = () => {
+    setIsOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setHasUnread(false);
+      }
+      return next;
+    });
+  };
+
+  const closeChat = () => {
+    setIsOpen(false);
+  };
 
   const handleSendMessage = async (textToSend?: string) => {
     const messageContent = (textToSend || input).trim();
     if (!messageContent || isLoading) return;
 
-    // Abort previous in-flight request if any
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
     }
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    const userMessage: ChatMessage = {
-      id: `user-${Date.now()}`,
-      role: 'user',
-      content: messageContent,
-      timestamp: Date.now(),
-    };
+    const userMessage = createChatMessage('user', messageContent);
 
-    // Update local UI state with the new user message
     setMessages((prev) => [...prev, userMessage]);
     setInput('');
     setIsLoading(true);
 
     try {
-      // Send ONLY prior messages in history (excluding initial greeting and error states)
       const history = messages
         .filter((m) => m.id !== 'initial-greeting' && !m.isError)
         .slice(-10)
@@ -345,41 +423,31 @@ export default function ChatWidget() {
       });
 
       if (response.success && response.data) {
-        const aiMessage: ChatMessage = {
-          id: `ai-${Date.now()}`,
-          role: 'assistant',
-          content: response.data.reply,
-          timestamp: Date.now(),
+        const assistantMessage = createChatMessage('assistant', response.data.reply, {
           recommendedProducts: response.data.recommendedProducts || [],
-        };
-        setMessages((prev) => [...prev, aiMessage]);
-        if (!isOpen) {
+        });
+        setMessages((prev) => [...prev, assistantMessage]);
+        if (!isOpenRef.current) {
           setHasUnread(true);
         }
       } else {
-        const errorMessage: ChatMessage = {
-          id: `ai-err-${Date.now()}`,
-          role: 'assistant',
-          content:
-            response.message ||
-            'Rất tiếc, TechGear AI đang gián đoạn kết nối. Quý khách vui lòng thử lại sau giây lát!',
-          timestamp: Date.now(),
-          isError: true,
-        };
+        const errorMessage = createChatMessage(
+          'assistant',
+          response.message ||
+            'Rất tiếc, hệ thống tư vấn đang tạm gián đoạn. Quý khách vui lòng thử lại sau giây lát.',
+          { isError: true }
+        );
         setMessages((prev) => [...prev, errorMessage]);
       }
-    } catch (err: any) {
-      if (err?.name === 'AbortError') {
-        // User aborted the request, ignore silently
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === 'AbortError') {
         return;
       }
-      const errorMessage: ChatMessage = {
-        id: `ai-err-${Date.now()}`,
-        role: 'assistant',
-        content: 'Không thể kết nối đến máy chủ TechGear AI. Vui lòng kiểm tra lại kết nối mạng!',
-        timestamp: Date.now(),
-        isError: true,
-      };
+      const errorMessage = createChatMessage(
+        'assistant',
+        'Không thể kết nối đến hệ thống tư vấn. Vui lòng kiểm tra lại kết nối mạng.',
+        { isError: true }
+      );
       setMessages((prev) => [...prev, errorMessage]);
     } finally {
       setIsLoading(false);
@@ -390,31 +458,28 @@ export default function ChatWidget() {
   };
 
   const handleRetry = (errorMsg: ChatMessage) => {
-    // Find the user message that led to this error
     const errorIdx = messages.findIndex((m) => m.id === errorMsg.id);
     const searchPool = errorIdx > -1 ? messages.slice(0, errorIdx) : messages;
     const lastUserMsg = [...searchPool].reverse().find((m) => m.role === 'user');
 
     if (lastUserMsg) {
-      // Remove the error message from view and re-send
       setMessages((prev) => prev.filter((m) => m.id !== errorMsg.id));
       handleSendMessage(lastUserMsg.content);
     }
   };
 
-  const handleClearHistory = () => {
-    if (window.confirm('Bạn có chắc muốn xóa lịch sử trò chuyện và bắt đầu lại?')) {
-      const resetMsg: ChatMessage = {
-        ...INITIAL_GREETING,
-        timestamp: Date.now(),
-      };
-      setMessages([resetMsg]);
-      try {
-        localStorage.removeItem(STORAGE_KEY);
-      } catch {
-        // ignore
-      }
+  const confirmClearHistory = () => {
+    const resetMsg: ChatMessage = {
+      ...INITIAL_GREETING,
+      timestamp: 0,
+    };
+    setMessages([resetMsg]);
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore
     }
+    setIsConfirmingClear(false);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -425,84 +490,38 @@ export default function ChatWidget() {
   };
 
   const handleProductNavigate = () => {
-    // Automatically close chat on mobile screens so the product page is immediately visible
     if (typeof window !== 'undefined' && window.innerWidth < 640) {
       setIsOpen(false);
     }
   };
 
   return (
-    <div ref={widgetContainerRef}>
-      {/* Floating Chat Bubble & Greeting Tooltip (Bottom-Right) */}
+    <div ref={widgetContainerRef} className="font-sans">
+      {/* Floating Chat Launcher (Bottom-Right) */}
       <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 flex flex-col items-end pointer-events-auto">
-        {/* Tooltip Greeting Balloon (shown before first open) */}
-        <AnimatePresence>
-          {isMounted && !isOpen && showTooltip && (
-            <motion.div
-              initial={{ opacity: 0, y: 10, scale: 0.9 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              transition={{ duration: 0.2 }}
-              className="relative mb-3 mr-1 max-w-xs bg-slate-900/95 dark:bg-slate-850/95 backdrop-blur-md text-white px-4 py-3 rounded-2xl shadow-xl border border-cyan-500/30 flex items-center gap-3 cursor-pointer group"
-              onClick={() => setIsOpen(true)}
-            >
-              <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center shrink-0 shadow-md shadow-cyan-500/30">
-                <Bot className="w-4 h-4 text-white" />
-              </div>
-              <div className="flex-1 text-xs">
-                <p className="font-semibold text-cyan-300 flex items-center gap-1">
-                  TechGear AI Tech Expert <Sparkles className="w-3 h-3 text-cyan-300 animate-pulse" />
-                </p>
-                <p className="text-slate-300 line-clamp-2 mt-0.5">
-                  Cần tư vấn màn hình, chuột, phím cơ? Bấm để chat ngay!
-                </p>
-              </div>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowTooltip(false);
-                }}
-                className="text-slate-400 hover:text-white p-1 transition-colors"
-                title="Đóng thông báo"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-              {/* Little speech bubble arrow */}
-              <div className="absolute -bottom-2 right-6 w-3 h-3 bg-slate-900 dark:bg-slate-850 border-b border-r border-cyan-500/30 rotate-45" />
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Toggle Floating Button */}
-        <motion.button
-          whileHover={{ scale: 1.06 }}
-          whileTap={{ scale: 0.94 }}
-          onClick={() => setIsOpen(!isOpen)}
+        <button
+          type="button"
+          onClick={toggleChat}
           aria-expanded={isOpen}
           aria-haspopup="dialog"
-          className={`relative group flex items-center justify-center w-14 h-14 rounded-full shadow-2xl transition-all duration-300 ${
+          aria-label={isOpen ? 'Đóng cửa sổ tư vấn sản phẩm' : 'Mở tư vấn sản phẩm TechGear Pro'}
+          title="Tư vấn sản phẩm TechGear Pro"
+          className={`relative flex items-center justify-center w-12 h-12 sm:w-14 sm:h-14 rounded-full shadow-lg transition-colors duration-200 ${
             isOpen
-              ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-              : 'bg-gradient-to-tr from-cyan-500 via-cyan-400 to-blue-600 text-white shadow-cyan-500/35 hover:shadow-cyan-500/50'
+              ? 'bg-slate-800 text-zinc-100 hover:bg-slate-700 border hairline-border'
+              : 'bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950'
           }`}
-          aria-label={isOpen ? 'Đóng cửa sổ chat' : 'Mở tư vấn AI TechGear'}
-          title="Tư vấn AI TechGear Pro"
         >
           {isOpen ? (
-            <ChevronDown className="w-6 h-6 transition-transform group-hover:translate-y-0.5" />
+            <ChevronDown className="w-6 h-6" aria-hidden="true" />
           ) : (
-            <>
-              <Bot className="w-7 h-7 transition-transform group-hover:rotate-6" />
-              {/* Pulsing indicator ring */}
-              <span className="absolute -inset-1 rounded-full bg-cyan-400/25 animate-ping -z-10" />
-            </>
+            <MessageSquare className="w-6 h-6" aria-hidden="true" />
           )}
 
-          {/* Unread badge indicator */}
           {!isOpen && hasUnread && (
-            <span className="absolute -top-1 -right-1 w-4 h-4 bg-rose-500 rounded-full border-2 border-white dark:border-dark-900 animate-bounce" />
+            <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 bg-rose-600 rounded-full border-2 border-white dark:border-surface-canvas" />
           )}
-        </motion.button>
+        </button>
       </div>
 
       {/* Main Popup Chat Window */}
@@ -510,58 +529,55 @@ export default function ChatWidget() {
         {isOpen && (
           <motion.div
             role="dialog"
-            aria-modal="true"
-            aria-label="Cửa sổ chat tư vấn TechGear AI"
-            initial={{ opacity: 0, y: 25, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 20, scale: 0.96 }}
-            transition={{ duration: 0.22, ease: 'easeOut' }}
-            className="fixed bottom-20 sm:bottom-24 right-3 sm:right-6 z-50 w-[calc(100vw-1.5rem)] sm:w-[440px] h-[calc(100dvh-6.5rem)] sm:h-[620px] max-h-[720px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-slate-800 dark:text-slate-100"
+            aria-label="Hỗ trợ tư vấn TechGear Pro"
+            initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.98 }}
+            animate={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+            exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.98 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            className="fixed bottom-20 sm:bottom-24 right-3 sm:right-6 z-50 w-[calc(100vw-1.5rem)] sm:w-[420px] h-[min(calc(100dvh-6rem),580px)] bg-surface-card border hairline-border rounded-xl shadow-2xl flex flex-col overflow-hidden text-slate-900 dark:text-zinc-100"
           >
             {/* Header */}
-            <div className="px-4 py-3.5 bg-gradient-to-r from-slate-900 via-slate-850 to-slate-900 text-white flex items-center justify-between border-b border-slate-800/80 shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="relative">
-                  <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-md shadow-cyan-500/20">
-                    <Bot className="w-5 h-5 text-white" />
-                  </div>
-                  {/* Online dot */}
-                  <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-emerald-500 rounded-full border-2 border-slate-900">
-                    <span className="absolute inset-0 rounded-full bg-emerald-400 animate-ping opacity-75" />
-                  </span>
+            <div className="px-4 py-3 bg-surface-elevated border-b hairline-border flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-lg bg-sky-600/10 dark:bg-sky-400/15 border border-sky-600/20 dark:border-sky-400/20 flex items-center justify-center text-sky-600 dark:text-sky-400 shrink-0">
+                  <MessageSquare className="w-5 h-5" aria-hidden="true" />
                 </div>
-                <div>
-                  <h3 className="font-bold text-sm tracking-tight text-white">TechGear AI Expert</h3>
-                  <p className="text-[11px] text-slate-400 flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" />
-                    Trực tuyến • Tư vấn gaming gear 24/7
+                <div className="min-w-0">
+                  <h3 className="font-bold text-sm text-slate-900 dark:text-zinc-100 truncate">
+                    Tư vấn sản phẩm
+                  </h3>
+                  <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block shrink-0" />
+                    <span>Hỗ trợ chọn mua TechGear Pro</span>
                   </p>
                 </div>
               </div>
 
               {/* Action Buttons */}
-              <div className="flex items-center gap-1 text-slate-400">
+              <div className="flex items-center gap-1 shrink-0">
                 <button
-                  onClick={handleClearHistory}
-                  className="p-1.5 rounded-lg hover:bg-slate-800 hover:text-rose-400 transition-colors"
-                  title="Xóa đoạn chat & bắt đầu lại"
-                  aria-label="Xóa đoạn chat"
+                  type="button"
+                  onClick={() => setIsConfirmingClear(true)}
+                  className="min-w-[40px] min-h-[40px] rounded-lg inline-flex items-center justify-center text-slate-500 dark:text-zinc-400 hover:bg-surface-subtle hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+                  title="Xóa lịch sử trò chuyện"
+                  aria-label="Xóa lịch sử trò chuyện"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Trash2 className="w-4 h-4" aria-hidden="true" />
                 </button>
                 <button
-                  onClick={() => setIsOpen(false)}
-                  className="p-1.5 rounded-lg hover:bg-slate-800 hover:text-white transition-colors"
-                  title="Thu nhỏ"
-                  aria-label="Thu nhỏ chat"
+                  type="button"
+                  onClick={closeChat}
+                  className="min-w-[40px] min-h-[40px] rounded-lg inline-flex items-center justify-center text-slate-500 dark:text-zinc-400 hover:bg-surface-subtle hover:text-slate-900 dark:hover:text-zinc-100 transition-colors"
+                  title="Đóng cửa sổ tư vấn"
+                  aria-label="Đóng cửa sổ tư vấn"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
             </div>
 
             {/* Chat Body (Message stream) */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50/50 dark:bg-dark-900/60">
+            <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-surface-canvas/60">
               {messages.map((msg) => {
                 const isUser = msg.role === 'user';
 
@@ -571,50 +587,48 @@ export default function ChatWidget() {
                     className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                   >
                     <div
-                      className={`flex gap-2.5 max-w-[90%] ${
+                      className={`flex gap-2.5 max-w-[90%] min-w-0 ${
                         isUser ? 'flex-row-reverse' : 'flex-row'
                       }`}
                     >
-                      {/* Avatar */}
                       {!isUser && (
                         <div
-                          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 shadow-sm mt-0.5 ${
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
                             msg.isError
-                              ? 'bg-rose-500 text-white'
-                              : 'bg-gradient-to-tr from-cyan-500 to-blue-600 text-white'
+                              ? 'bg-rose-600 text-white'
+                              : 'bg-sky-600/10 dark:bg-sky-400/15 border border-sky-600/20 dark:border-sky-400/20 text-sky-600 dark:text-sky-400'
                           }`}
                         >
                           {msg.isError ? (
-                            <AlertTriangle className="w-4 h-4" />
+                            <AlertTriangle className="w-4 h-4" aria-hidden="true" />
                           ) : (
-                            <Bot className="w-4 h-4" />
+                            <MessageSquare className="w-4 h-4" aria-hidden="true" />
                           )}
                         </div>
                       )}
 
-                      {/* Content Bubble */}
                       <div
-                        className={`rounded-2xl px-4 py-2.5 text-sm shadow-sm transition-all ${
+                        className={`min-w-0 max-w-full rounded-xl px-4 py-2.5 text-sm shadow-sm break-words [overflow-wrap:anywhere] ${
                           isUser
-                            ? 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white rounded-tr-xs'
+                            ? 'bg-sky-700 text-white rounded-tr-sm'
                             : msg.isError
-                            ? 'bg-rose-50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-900/60 rounded-tl-xs'
-                            : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200/80 dark:border-slate-700/60 rounded-tl-xs'
+                            ? 'bg-rose-50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-900/60 rounded-tl-sm'
+                            : 'bg-surface-card text-slate-800 dark:text-zinc-100 border hairline-border rounded-tl-sm'
                         }`}
                       >
                         <ChatMarkdown content={msg.content} isUser={isUser} />
                       </div>
                     </div>
 
-                    {/* Retry button for error states */}
                     {msg.isError && (
                       <div className="mt-1.5 pl-9 flex items-center gap-2">
                         <button
+                          type="button"
                           onClick={() => handleRetry(msg)}
                           disabled={isLoading}
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-600 dark:text-cyan-400 hover:underline disabled:opacity-50 transition-colors"
+                          className="min-h-[40px] px-2 inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline disabled:opacity-50"
                         >
-                          <RotateCcw className="w-3.5 h-3.5" />
+                          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Thử lại</span>
                         </button>
                       </div>
@@ -622,11 +636,10 @@ export default function ChatWidget() {
 
                     {/* Recommended Products Stack */}
                     {!isUser && msg.recommendedProducts && msg.recommendedProducts.length > 0 && (
-                      <div className="mt-3 pl-9 w-full space-y-2.5">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-cyan-700 dark:text-cyan-400">
-                          <Sparkles className="w-3.5 h-3.5" />
-                          <span>Sản phẩm TechGear Pro gợi ý:</span>
-                        </div>
+                      <div className="mt-3 pl-9 w-full space-y-2">
+                        <p className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                          Sản phẩm phù hợp gợi ý:
+                        </p>
                         <div className="grid grid-cols-1 gap-2">
                           {msg.recommendedProducts.map((prod) => {
                             const hasDiscount =
@@ -639,58 +652,51 @@ export default function ChatWidget() {
                             return (
                               <div
                                 key={prod.slug}
-                                className="group relative flex items-center justify-between gap-3 p-2.5 bg-white dark:bg-slate-800/90 rounded-xl border border-slate-200 dark:border-slate-700/80 hover:border-cyan-500/50 dark:hover:border-cyan-400/50 shadow-sm hover:shadow-md transition-all duration-200"
+                                className="group relative flex items-center justify-between gap-3 p-2.5 bg-surface-card rounded-xl border hairline-border hover:border-sky-600/40 dark:hover:border-sky-400/40 shadow-sm transition-colors"
                               >
-                                {/* Thumbnail and Details as Link */}
                                 <Link
                                   href={`/products/${prod.slug}`}
                                   onClick={handleProductNavigate}
                                   className="flex items-center gap-3 flex-1 min-w-0"
                                 >
-                                  {/* Thumbnail */}
-                                  <div className="relative w-16 h-16 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-900 shrink-0 border border-slate-200 dark:border-slate-700">
+                                  <div className="relative w-14 h-14 rounded-lg overflow-hidden bg-surface-elevated shrink-0 border hairline-border">
                                     {/* eslint-disable-next-line @next/next/no-img-element */}
                                     <img
-                                      src={
-                                        prod.image ||
-                                        'https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?auto=format&fit=crop&w=600&q=80'
-                                      }
+                                      src={normalizeImageUrl(prod.image, DEFAULT_PRODUCT_IMAGE)}
                                       alt={prod.name}
-                                      className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
+                                      className="w-full h-full object-cover object-center"
                                       onError={(e) => {
-                                        (e.target as HTMLImageElement).src =
-                                          'https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?auto=format&fit=crop&w=600&q=80';
+                                        (e.target as HTMLImageElement).src = DEFAULT_PRODUCT_IMAGE;
                                       }}
                                     />
                                   </div>
 
-                                  {/* Details */}
                                   <div className="flex-1 min-w-0">
-                                    <div className="flex items-center justify-between gap-1 mb-0.5">
-                                      <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
+                                    <div className="flex items-center justify-between gap-1.5 mb-0.5">
+                                      <span className="text-[11px] font-sans font-semibold text-sky-700 dark:text-sky-400 truncate">
                                         {prod.brand}
                                       </span>
                                       {isOutOfStock ? (
-                                        <span className="text-[10px] px-1.5 py-0.2 rounded font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+                                        <span className="text-[11px] px-1.5 py-0.5 rounded font-medium bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20 shrink-0">
                                           Tạm hết
                                         </span>
                                       ) : (
-                                        <span className="text-[10px] px-1.5 py-0.2 rounded font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                                        <span className="text-[11px] px-1.5 py-0.5 rounded font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 shrink-0">
                                           Còn hàng ({prod.stock})
                                         </span>
                                       )}
                                     </div>
 
-                                    <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100 line-clamp-1 group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition-colors">
+                                    <h4 className="text-xs font-semibold text-slate-900 dark:text-zinc-100 line-clamp-1 group-hover:text-sky-700 dark:group-hover:text-sky-400 transition-colors">
                                       {prod.name}
                                     </h4>
 
                                     <div className="flex items-baseline gap-1.5 mt-1">
-                                      <span className="text-xs font-bold text-rose-600 dark:text-signal-rose">
+                                      <span className="text-xs font-bold tabular-nums text-rose-600 dark:text-rose-400">
                                         {formatVND(finalPrice)}
                                       </span>
                                       {hasDiscount && (
-                                        <span className="text-[10px] line-through text-slate-400">
+                                        <span className="text-[11px] line-through tabular-nums text-muted-foreground">
                                           {formatVND(prod.price)}
                                         </span>
                                       )}
@@ -698,15 +704,15 @@ export default function ChatWidget() {
                                   </div>
                                 </Link>
 
-                                {/* Explicit 'Xem chi tiết' Action Button */}
                                 <Link
                                   href={`/products/${prod.slug}`}
                                   onClick={handleProductNavigate}
-                                  className="self-center flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cyan-500/10 hover:bg-cyan-500 text-cyan-700 dark:text-cyan-300 hover:text-white dark:hover:text-white border border-cyan-500/30 text-xs font-semibold transition-all shrink-0 active:scale-95 group/btn"
+                                  className="self-center min-h-[40px] min-w-[40px] inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg bg-sky-600/10 hover:bg-sky-700 text-sky-700 dark:text-sky-300 hover:text-white dark:hover:bg-sky-400 dark:hover:text-slate-950 border border-sky-600/20 dark:border-sky-400/20 text-xs font-semibold transition-colors shrink-0"
                                   title="Xem chi tiết sản phẩm"
+                                  aria-label={`Xem chi tiết ${prod.name}`}
                                 >
-                                  <span className="hidden sm:inline">Xem chi tiết</span>
-                                  <ExternalLink className="w-3.5 h-3.5 group-hover/btn:translate-x-0.5 transition-transform" />
+                                  <span className="hidden sm:inline">Chi tiết</span>
+                                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                                 </Link>
                               </div>
                             );
@@ -718,16 +724,15 @@ export default function ChatWidget() {
                 );
               })}
 
-              {/* Typing indicator */}
+              {/* Loading indicator */}
               {isLoading && (
                 <div className="flex items-start gap-2.5">
-                  <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center shrink-0 shadow-sm mt-0.5">
-                    <Bot className="w-4 h-4 text-white" />
+                  <div className="w-7 h-7 rounded-lg bg-sky-600/10 dark:bg-sky-400/15 border border-sky-600/20 dark:border-sky-400/20 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0 mt-0.5">
+                    <MessageSquare className="w-4 h-4" aria-hidden="true" />
                   </div>
-                  <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl rounded-tl-xs px-4 py-3 shadow-sm flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-cyan-400 animate-bounce" style={{ animationDelay: '0ms' }} />
-                    <span className="w-2 h-2 rounded-full bg-cyan-400 animate-bounce" style={{ animationDelay: '150ms' }} />
-                    <span className="w-2 h-2 rounded-full bg-cyan-400 animate-bounce" style={{ animationDelay: '300ms' }} />
+                  <div className="bg-surface-card border hairline-border rounded-xl rounded-tl-sm px-3.5 py-2.5 shadow-sm inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                    <Loader2 className="w-4 h-4 animate-spin text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                    <span>Đang tìm thông tin...</span>
                   </div>
                 </div>
               )}
@@ -737,15 +742,16 @@ export default function ChatWidget() {
 
             {/* Quick Prompts Chips */}
             {messages.length <= 2 && !isLoading && (
-              <div className="px-4 py-2 bg-slate-100/80 dark:bg-slate-850/90 border-t border-slate-200/80 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
-                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 shrink-0">
+              <div className="px-4 py-2 bg-surface-elevated border-t hairline-border flex items-center gap-1.5 overflow-x-auto shrink-0">
+                <span className="text-xs font-medium text-muted-foreground shrink-0">
                   Gợi ý:
                 </span>
                 {QUICK_PROMPTS.map((prompt) => (
                   <button
                     key={prompt}
+                    type="button"
                     onClick={() => handleSendMessage(prompt)}
-                    className="shrink-0 text-xs px-2.5 py-1 rounded-full bg-white dark:bg-slate-800 hover:bg-cyan-50 dark:hover:bg-cyan-950/40 text-slate-700 dark:text-slate-300 hover:text-cyan-600 dark:hover:text-cyan-300 border border-slate-200 dark:border-slate-700 transition-all active:scale-95 shadow-2xs"
+                    className="shrink-0 min-h-[40px] text-xs px-3 py-1.5 rounded-full bg-surface-card hover:bg-sky-50 dark:hover:bg-sky-950/40 text-slate-700 dark:text-zinc-300 hover:text-sky-700 dark:hover:text-sky-300 border hairline-border transition-colors shadow-sm"
                   >
                     {prompt}
                   </button>
@@ -754,7 +760,7 @@ export default function ChatWidget() {
             )}
 
             {/* Input Area */}
-            <div className="p-3 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 shrink-0">
+            <div className="p-3 bg-surface-card border-t hairline-border shrink-0">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -762,34 +768,50 @@ export default function ChatWidget() {
                 }}
                 className="flex items-center gap-2"
               >
+                <label htmlFor="chat-widget-input" className="sr-only">
+                  Nhập câu hỏi tư vấn
+                </label>
                 <input
+                  id="chat-widget-input"
                   ref={inputRef}
                   type="text"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  placeholder={isLoading ? 'TechGear AI đang suy nghĩ...' : 'Nhập câu hỏi hoặc yêu cầu tư vấn...'}
+                  aria-label="Nhập câu hỏi tư vấn"
+                  placeholder={isLoading ? 'Đang xử lý câu hỏi...' : 'Nhập câu hỏi tư vấn sản phẩm...'}
                   disabled={isLoading}
                   maxLength={1000}
-                  className="flex-1 px-4 py-2.5 text-sm bg-slate-100 dark:bg-slate-800/80 text-slate-900 dark:text-white rounded-xl border border-transparent focus:border-cyan-500 focus:bg-white dark:focus:bg-slate-800 outline-none transition-all placeholder:text-slate-400 disabled:opacity-50"
+                  className="flex-1 min-h-[44px] px-3.5 py-2 text-base sm:text-sm bg-surface-elevated text-slate-900 dark:text-zinc-100 rounded-lg border hairline-border focus:border-sky-600 dark:focus:border-sky-400 focus:ring-2 focus:ring-sky-500/20 outline-none transition-colors placeholder:text-slate-500 dark:placeholder:text-zinc-400 disabled:opacity-50"
                 />
                 <button
                   type="submit"
                   disabled={!input.trim() || isLoading}
-                  className="p-2.5 rounded-xl bg-gradient-to-tr from-cyan-500 to-blue-600 text-white hover:from-cyan-400 hover:to-blue-500 disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-md shadow-cyan-500/20 active:scale-95 shrink-0"
+                  className="min-w-[44px] min-h-[44px] rounded-lg bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center justify-center transition-colors shrink-0"
                   aria-label="Gửi tin nhắn"
                 >
-                  <Send className="w-4 h-4" />
+                  <Send className="w-4 h-4" aria-hidden="true" />
                 </button>
               </form>
-              <div className="flex items-center justify-between mt-1.5 px-1 text-[10px] text-slate-400">
-                <span>Nhấn Enter để gửi tin (tối đa 1000 ký tự)</span>
-                <span>TechGear Pro AI Assistant</span>
+              <div className="flex items-center justify-between mt-1.5 px-1 text-[11px] text-muted-foreground">
+                <span>Nhấn Enter để gửi (tối đa 1000 ký tự)</span>
+                <span>TechGear Pro</span>
               </div>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
+
+      <ConfirmDialog
+        open={isConfirmingClear}
+        variant="danger"
+        title="Xóa lịch sử trò chuyện?"
+        description="Toàn bộ nội dung trò chuyện hiện tại sẽ bị xóa khỏi trình duyệt."
+        confirmLabel="Xóa lịch sử"
+        cancelLabel="Hủy"
+        onConfirm={confirmClearHistory}
+        onCancel={() => setIsConfirmingClear(false)}
+      />
     </div>
   );
 }

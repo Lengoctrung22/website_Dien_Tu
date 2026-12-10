@@ -18,43 +18,48 @@ export default function Error({
 
   return (
     <div className="min-h-[70vh] flex items-center justify-center px-4 py-16">
-      <div className="max-w-lg w-full bg-white dark:bg-surface-card border hairline-border surface-bevel rounded-2xl p-8 text-center space-y-6 shadow-2xl">
-        <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-500 dark:text-signal-amber flex items-center justify-center mx-auto shadow-sm">
-          <AlertTriangle className="w-8 h-8" />
+      <div className="max-w-lg w-full bg-surface-card border hairline-border rounded-xl p-6 sm:p-8 text-center space-y-6 shadow-lg">
+        <div className="w-14 h-14 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
+          <AlertTriangle className="w-7 h-7" aria-hidden="true" />
         </div>
 
-        <div className="space-y-2">
-          <span className="text-[11px] font-mono font-bold uppercase tracking-widest text-amber-600 dark:text-amber-400">
-            Sự Cố Hệ Thống // ERROR BOUNDARY
+        <div className="space-y-2.5">
+          <span className="inline-block px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-xs font-sans font-semibold text-amber-700 dark:text-amber-300">
+            Thông báo hệ thống
           </span>
-          <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-zinc-100 tracking-tight">
             Đã xảy ra lỗi không mong muốn
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 font-medium">
+          <p className="text-sm text-slate-600 dark:text-zinc-400 leading-relaxed">
             {error.message || 'Hệ thống tạm thời gặp trục trặc khi tải trang này. Vui lòng thử tải lại hoặc quay về trang chủ.'}
           </p>
         </div>
 
         {error.digest && (
-          <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-surface-subtle/50 border hairline-border text-left">
-            <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase tracking-wider">Mã sự cố (Digest):</p>
-            <p className="text-xs font-mono font-bold text-slate-700 dark:text-slate-300 break-all">{error.digest}</p>
+          <div className="p-3 rounded-lg bg-surface-elevated border hairline-border text-left">
+            <p className="text-xs font-sans font-medium text-slate-600 dark:text-zinc-400">
+              Mã tham chiếu lỗi:
+            </p>
+            <p className="mt-0.5 text-xs font-mono font-semibold text-slate-800 dark:text-zinc-200 break-all">
+              {error.digest}
+            </p>
           </div>
         )}
 
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
           <button
+            type="button"
             onClick={() => reset()}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white dark:bg-signal-cyan dark:text-slate-950 dark:hover:bg-cyan-300 font-mono font-bold text-xs shadow-md surface-bevel active:translate-y-0.5 transition-all"
+            className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 font-sans font-semibold text-sm transition-colors"
           >
-            <RotateCcw className="w-4 h-4" />
+            <RotateCcw className="w-4 h-4" aria-hidden="true" />
             <span>Thử lại</span>
           </button>
           <Link
             href="/"
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border hairline-border bg-white dark:bg-surface-card hover:bg-slate-100 dark:hover:bg-surface-subtle text-slate-700 dark:text-slate-200 font-mono font-semibold text-xs surface-bevel active:translate-y-0.5 transition-all"
+            className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg border hairline-border bg-surface-card hover:bg-surface-elevated text-slate-700 dark:text-zinc-200 font-sans font-semibold text-sm transition-colors"
           >
-            <Home className="w-4 h-4" />
+            <Home className="w-4 h-4" aria-hidden="true" />
             <span>Về trang chủ</span>
           </Link>
         </div>

@@ -1,13 +1,12 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useId, useRef } from 'react';
 import Image from 'next/image';
 import {
   Sliders,
   Plus,
   ArrowUp,
   ArrowDown,
-  Sparkles,
   Edit2,
   Trash2,
   Check,
@@ -30,9 +29,14 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { fetchApi } from '@/lib/api';
+import { CATEGORIES_CONFIG, DEFAULT_PRODUCT_IMAGE } from '@/lib/utils';
 import { useAuthStore } from '@/store/authStore';
 import AccessDenied from '@/components/admin/AccessDenied';
 import { SingleImageUpload } from '@/components/admin/ImageUpload';
+import SafeImage from '@/components/ui/SafeImage';
+import { useToast } from '@/components/ui/Toast';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 import {
   BANNER_THEMES,
   BANNER_THEME_KEYS,
@@ -45,6 +49,7 @@ import {
   getScenicFeatherStyles,
   isValidImageSrc,
   normalizeImageSrc,
+  resolveSafeImageSrc,
 } from '@/lib/imageBlender';
 
 interface BannerItem {
@@ -63,7 +68,7 @@ interface BannerItem {
   showSecondaryBtn: boolean;
   secondaryCta: string;
   secondaryLink: string;
-  productId?: any;
+  productId?: { _id: string; name?: string } | string | null;
   displayOrder: number;
   isActive: boolean;
   createdAt: string;
@@ -79,15 +84,15 @@ interface ProductOption {
   price: number;
   discountPrice?: number;
   images: string[];
-  specs?: Record<string, any>;
+  specs?: Record<string, unknown>;
   description?: string;
 }
 
 const QUICK_LINK_PRESETS = [
-  { label: 'Tất cả SP', path: '/products' },
+  { label: 'Tất cả sản phẩm', path: '/products' },
   { label: 'Màn hình', path: '/products?category=monitor' },
   { label: 'Bàn phím', path: '/products?category=keyboard' },
-  { label: 'Chuột Gaming', path: '/products?category=mouse' },
+  { label: 'Chuột gaming', path: '/products?category=mouse' },
   { label: 'Tai nghe', path: '/products?category=headphone' },
   { label: 'Đang HOT', path: '/products?isHot=true' },
 ];
@@ -120,8 +125,9 @@ function suggestThemeForProduct(prod: ProductOption): BannerThemeKey {
 function BannerCardThumbnail({ banner }: { banner: BannerItem }) {
   const themeData = getBannerTheme(banner.theme);
   const isCover = banner.imageFit === 'cover';
+  const safeBannerSrc = resolveSafeImageSrc(banner.image, DEFAULT_PRODUCT_IMAGE);
   const { displaySrc, blendMode } = useBlendedProductImage(
-    banner.image,
+    safeBannerSrc,
     Boolean(banner.removeWhiteBg)
   );
 
@@ -134,46 +140,47 @@ function BannerCardThumbnail({ banner }: { banner: BannerItem }) {
     : getScenicFeatherStyles();
 
   return (
-    <div className="relative w-full md:w-48 h-28 rounded-xl overflow-hidden hairline-border flex-shrink-0 bg-[#070b14] shadow-md isolate">
-      {/* Studio Ambient Theme Aura */}
+    <div className="relative w-full md:w-48 h-28 rounded-xl overflow-hidden hairline-border flex-shrink-0 bg-slate-950 shadow-md isolate">
+      {/* Restrained Theme Tint */}
       <div
-        className="absolute inset-0 opacity-75 pointer-events-none"
+        className="absolute inset-0 opacity-25 pointer-events-none"
         style={{
-          background: `radial-gradient(ellipse 80% 80% at 60% 50%, ${themeData.accentColor}45 0%, ${themeData.accentColor}15 50%, transparent 80%)`,
+          background: `radial-gradient(ellipse 65% 80% at 72% 48%, ${themeData.accentColor}40 0%, transparent 72%)`,
         }}
       />
       <div
-        className={`absolute inset-0 bg-gradient-to-r ${themeData.gradient} opacity-45 pointer-events-none mix-blend-screen`}
+        className={`absolute inset-0 bg-gradient-to-r ${themeData.gradient} opacity-35 pointer-events-none`}
       />
 
       {/* Image */}
       <div className="relative w-full h-full flex items-center justify-center">
-        <Image
-          src={displaySrc || banner.image}
+        <SafeImage
+          src={displaySrc || safeBannerSrc}
+          fallbackSrc={DEFAULT_PRODUCT_IMAGE}
           alt={banner.title}
           fill
+          sizes="(max-width: 768px) 100vw, 192px"
           className={
             isCover
               ? 'object-cover'
               : blendMode !== 'cutout'
               ? 'object-cover rounded-lg'
-              : 'object-contain p-2 drop-shadow-[0_10px_20px_rgba(0,0,0,0.85)]'
+              : 'object-contain p-2 drop-shadow-[0_10px_20px_rgba(0,0,0,0.7)]'
           }
           style={imageStyle}
-          unoptimized
         />
       </div>
 
       <div className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-slate-950/90 to-transparent pointer-events-none" />
-      <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-black/70 text-white backdrop-blur-sm border border-white/10">
+      <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded text-[10px] font-sans font-semibold bg-black/75 text-white backdrop-blur-sm border border-white/15">
         {themeData.label}
       </span>
-      <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded text-[8px] font-mono font-bold bg-black/75 text-cyan-300 backdrop-blur-sm uppercase border border-white/10">
+      <span className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded text-[10px] font-sans font-semibold bg-black/75 text-sky-300 backdrop-blur-sm border border-white/15">
         {isCover
-          ? 'Cover 21:9'
+          ? 'Tràn khung 21:9'
           : blendMode === 'cutout'
-          ? 'Cutout Studio'
-          : 'Vignette 2/3'}
+          ? 'Tách nền'
+          : 'Mềm viền'}
       </span>
     </div>
   );
@@ -181,9 +188,14 @@ function BannerCardThumbnail({ banner }: { banner: BannerItem }) {
 
 export default function AdminBannersPage() {
   const { hasPermission, isAdmin } = useAuthStore();
+  const { toast } = useToast();
   const [banners, setBanners] = useState<BannerItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Delete ConfirmDialog state
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   // Modal State
   const [modalOpen, setModalOpen] = useState(false);
@@ -203,7 +215,7 @@ export default function AdminBannersPage() {
   const [imageFit, setImageFit] = useState<'contain' | 'cover'>('contain');
   const [removeWhiteBg, setRemoveWhiteBg] = useState(true);
   const [theme, setTheme] = useState<BannerThemeKey>('purple');
-  const [cta, setCta] = useState('Khám Phá Ngay');
+  const [cta, setCta] = useState('Khám phá ngay');
   const [link, setLink] = useState('/products');
   const [showSecondaryBtn, setShowSecondaryBtn] = useState(true);
   const [secondaryCta, setSecondaryCta] = useState('Xem tất cả sản phẩm');
@@ -221,29 +233,47 @@ export default function AdminBannersPage() {
   const {
     displaySrc: previewDisplaySrc,
     blendMode: previewBlendMode,
-    hasLightBg: previewHasLightBg,
     isProcessing: previewIsProcessing,
   } = useBlendedProductImage(validPreviewImage, removeWhiteBg);
 
   // Product Picker state
+  const pickerContainerRef = useRef<HTMLDivElement>(null);
+  const bannerModalRef = useRef<HTMLDivElement>(null);
   const [productSearch, setProductSearch] = useState('');
   const [productResults, setProductResults] = useState<ProductOption[]>([]);
   const [defaultProducts, setDefaultProducts] = useState<ProductOption[]>([]);
   const [searchingProducts, setSearchingProducts] = useState(false);
   const [showProductDropdown, setShowProductDropdown] = useState(false);
 
+  // Accessible IDs
+  const modalTitleId = useId();
+  const productSearchId = useId();
+  const titleId = useId();
+  const badgeId = useId();
+  const tagId = useId();
+  const subtitleId = useId();
+  const descId = useId();
+  const ctaId = useId();
+  const linkId = useId();
+  const showSecondaryId = useId();
+  const secondaryCtaId = useId();
+  const secondaryLinkId = useId();
+  const makePrimaryId = useId();
+  const isActiveId = useId();
+
   // Load banners
   const loadBanners = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await fetchApi<BannerItem[]>('/banners/admin');
       if (res.success && res.data) {
         setBanners(res.data);
       } else {
-        setFeedback({ type: 'error', message: res.message || 'Không thể tải danh sách banner' });
+        setLoadError(res.message || 'Không thể tải danh sách banner');
       }
     } catch {
-      setFeedback({ type: 'error', message: 'Lỗi mạng khi tải banner' });
+      setLoadError('Lỗi kết nối khi tải danh sách banner');
     } finally {
       setLoading(false);
     }
@@ -254,18 +284,28 @@ export default function AdminBannersPage() {
     let ignore = false;
     const init = async () => {
       if (isAdmin() || hasPermission('products')) {
-        const res = await fetchApi<BannerItem[]>('/banners/admin');
-        if (!ignore) {
-          if (res.success && res.data) {
-            setBanners(res.data);
-          } else if (res.message) {
-            setFeedback({ type: 'error', message: res.message });
+        try {
+          const res = await fetchApi<BannerItem[]>('/banners/admin');
+          if (!ignore) {
+            if (res.success && res.data) {
+              setBanners(res.data);
+              setLoadError(null);
+            } else {
+              setLoadError(res.message || 'Không thể tải danh sách banner');
+            }
           }
-          setLoading(false);
+        } catch {
+          if (!ignore) {
+            setLoadError('Lỗi kết nối khi tải danh sách banner');
+          }
+        } finally {
+          if (!ignore) {
+            setLoading(false);
+          }
         }
       }
     };
-    init();
+    void init();
     return () => {
       ignore = true;
     };
@@ -281,8 +321,8 @@ export default function AdminBannersPage() {
         const hotRes = await fetchApi<{ products: ProductOption[] }>(
           '/products?isHot=true&sortBy=hot_order&limit=8'
         );
-        let list: ProductOption[] =
-          hotRes.success && Array.isArray(hotRes.data?.products) ? hotRes.data.products : [];
+        const list: ProductOption[] =
+          hotRes.success && Array.isArray(hotRes.data?.products) ? [...hotRes.data.products] : [];
 
         if (list.length < 8) {
           const fallbackRes = await fetchApi<{ products: ProductOption[] }>(
@@ -309,23 +349,19 @@ export default function AdminBannersPage() {
         if (!ignore) setSearchingProducts(false);
       }
     };
-    loadInitialProducts();
+    void loadInitialProducts();
     return () => {
       ignore = true;
     };
   }, [modalOpen, defaultProducts.length]);
 
-  // Close modal on Escape key
-  useEffect(() => {
-    if (!modalOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !modalLoading && !imageUploading) {
-        setModalOpen(false);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [modalOpen, modalLoading, imageUploading]);
+  // Focus trap, Escape key & body scroll lock
+  useFocusTrap({
+    active: modalOpen,
+    containerRef: bannerModalRef,
+    canEscape: !modalLoading && !imageUploading && !deleteTarget,
+    onEscape: () => setModalOpen(false),
+  });
 
   // Product Search Debounce
   useEffect(() => {
@@ -366,17 +402,17 @@ export default function AdminBannersPage() {
     setEditingBanner(null);
     setModalError(null);
     setPreviewDevice('desktop');
-    setPreviewCollapsed(false);
+    setPreviewCollapsed(typeof window !== 'undefined' && window.innerWidth < 1024);
     setTitle('');
     setSubtitle('');
     setDesc('');
     setBadge('SẢN PHẨM MỚI RA MẮT');
-    setTag('Chính Hãng');
+    setTag('Chính hãng');
     setImage('');
     setImageFit('contain');
     setRemoveWhiteBg(true);
     setTheme('purple');
-    setCta('Khám Phá Ngay');
+    setCta('Khám phá ngay');
     setLink('/products');
     setShowSecondaryBtn(true);
     setSecondaryCta('Xem tất cả sản phẩm');
@@ -397,7 +433,7 @@ export default function AdminBannersPage() {
     setEditingBanner(banner);
     setModalError(null);
     setPreviewDevice('desktop');
-    setPreviewCollapsed(false);
+    setPreviewCollapsed(typeof window !== 'undefined' && window.innerWidth < 1024);
     setTitle(banner.title);
     setSubtitle(banner.subtitle || '');
     setDesc(banner.desc || '');
@@ -407,13 +443,21 @@ export default function AdminBannersPage() {
     setImageFit(banner.imageFit === 'cover' ? 'cover' : 'contain');
     setRemoveWhiteBg(Boolean(banner.removeWhiteBg));
     setTheme(banner.theme || 'purple');
-    setCta(banner.cta || 'Khám Phá Ngay');
+    setCta(banner.cta || 'Khám phá ngay');
     setLink(banner.link || '/products');
     setShowSecondaryBtn(banner.showSecondaryBtn !== false);
     setSecondaryCta(banner.secondaryCta || 'Xem tất cả sản phẩm');
     setSecondaryLink(banner.secondaryLink || '/products');
-    setProductId(banner.productId?._id || banner.productId || null);
-    setSelectedProductInfo(banner.productId && typeof banner.productId === 'object' ? banner.productId : null);
+    const resolvedProductId =
+      typeof banner.productId === 'object' && banner.productId !== null
+        ? banner.productId._id
+        : banner.productId || null;
+    setProductId(resolvedProductId);
+    setSelectedProductInfo(
+      banner.productId && typeof banner.productId === 'object'
+        ? (banner.productId as unknown as ProductOption)
+        : null
+    );
     setMakePrimary(banners.length > 0 && banners[0]._id === banner._id);
     setIsActive(banner.isActive);
     setProductSearch('');
@@ -495,8 +539,8 @@ export default function AdminBannersPage() {
     setTheme(suggestThemeForProduct(prod));
 
     setLink(`/products/${prod.slug}`);
-    setCta('Xem Chi Tiết');
-    setTag(prod.brand || 'Chính Hãng');
+    setCta('Xem chi tiết');
+    setTag(prod.brand || 'Chính hãng');
 
     if (prod.discountPrice && prod.discountPrice > 0 && prod.discountPrice < prod.price) {
       const discountPct = Math.round(((prod.price - prod.discountPrice) / prod.price) * 100);
@@ -531,7 +575,7 @@ export default function AdminBannersPage() {
     setModalError(null);
 
     if (!title.trim()) {
-      setModalError('Vui lòng nhập tiêu đề chính (Title) cho slide banner.');
+      setModalError('Vui lòng nhập tiêu đề chính cho slide banner.');
       return;
     }
 
@@ -567,7 +611,7 @@ export default function AdminBannersPage() {
         imageFit,
         removeWhiteBg,
         theme,
-        cta: cta.trim() || 'Khám Phá Ngay',
+        cta: cta.trim() || 'Khám phá ngay',
         link: normalizedPrimaryLink,
         showSecondaryBtn,
         secondaryCta: secondaryCta.trim() || 'Xem tất cả sản phẩm',
@@ -577,24 +621,20 @@ export default function AdminBannersPage() {
         isActive,
       };
 
-      let res;
-      if (editingBanner) {
-        res = await fetchApi(`/banners/${editingBanner._id}`, {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        });
-      } else {
-        res = await fetchApi('/banners', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
-      }
+      const res = editingBanner
+        ? await fetchApi(`/banners/${editingBanner._id}`, {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+          })
+        : await fetchApi('/banners', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
 
       if (res.success) {
-        setFeedback({
-          type: 'success',
-          message: editingBanner ? 'Cập nhật banner thành công!' : 'Tạo banner mới thành công!',
-        });
+        toast.success(
+          editingBanner ? 'Cập nhật banner thành công' : 'Tạo banner mới thành công'
+        );
         setModalOpen(false);
         await loadBanners();
       } else {
@@ -607,24 +647,25 @@ export default function AdminBannersPage() {
     }
   };
 
-  // Delete Banner
-  const handleDelete = async (bannerId: string, bannerTitle: string) => {
-    if (!window.confirm(`Bạn có chắc chắn muốn xóa banner "${bannerTitle}"?`)) {
-      return;
-    }
-
+  // Delete Banner (confirmed via ConfirmDialog)
+  const confirmDeleteBanner = async () => {
+    if (!deleteTarget) return;
+    setIsDeleting(true);
     try {
-      const res = await fetchApi(`/banners/${bannerId}`, {
+      const res = await fetchApi(`/banners/${deleteTarget.id}`, {
         method: 'DELETE',
       });
       if (res.success) {
-        setFeedback({ type: 'success', message: `Đã xóa banner "${bannerTitle}"` });
+        toast.success(`Đã xóa banner "${deleteTarget.title}"`);
+        setDeleteTarget(null);
         await loadBanners();
       } else {
-        setFeedback({ type: 'error', message: res.message || 'Xóa banner thất bại' });
+        toast.error(res.message || 'Xóa banner thất bại');
       }
     } catch {
-      setFeedback({ type: 'error', message: 'Lỗi khi xóa banner' });
+      toast.error('Lỗi khi xóa banner');
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -636,16 +677,13 @@ export default function AdminBannersPage() {
         body: JSON.stringify({ bannerId, direction }),
       });
       if (res.success) {
-        setFeedback({
-          type: 'success',
-          message: `Đã di chuyển banner ${direction === 'up' ? 'lên' : 'xuống'}`,
-        });
+        toast.success(`Đã di chuyển banner ${direction === 'up' ? 'lên' : 'xuống'}`);
         await loadBanners();
       } else {
-        setFeedback({ type: 'error', message: res.message || 'Không thể đổi thứ tự' });
+        toast.error(res.message || 'Không thể đổi thứ tự');
       }
     } catch {
-      setFeedback({ type: 'error', message: 'Lỗi khi hoán đổi vị trí slide' });
+      toast.error('Lỗi khi hoán đổi vị trí slide');
     }
   };
 
@@ -657,16 +695,13 @@ export default function AdminBannersPage() {
         body: JSON.stringify({ bannerId, action: 'make_primary' }),
       });
       if (res.success) {
-        setFeedback({
-          type: 'success',
-          message: `Đã đưa banner "${bannerTitle}" lên làm Hero đầu tiên (#1)`,
-        });
+        toast.success(`Đã đưa banner "${bannerTitle}" lên làm slide đầu tiên (#1)`);
         await loadBanners();
       } else {
-        setFeedback({ type: 'error', message: res.message || 'Không thể đưa lên đầu' });
+        toast.error(res.message || 'Không thể đưa lên đầu');
       }
     } catch {
-      setFeedback({ type: 'error', message: 'Lỗi khi cập nhật vị trí' });
+      toast.error('Lỗi khi cập nhật vị trí');
     }
   };
 
@@ -678,14 +713,15 @@ export default function AdminBannersPage() {
         body: JSON.stringify({ isActive: !banner.isActive }),
       });
       if (res.success) {
-        setFeedback({
-          type: 'success',
-          message: banner.isActive ? 'Đã tắt hiển thị banner' : 'Đã kích hoạt hiển thị banner',
-        });
+        toast.success(
+          banner.isActive ? 'Đã tạm ẩn banner trên trang chủ' : 'Đã bật hiển thị banner'
+        );
         await loadBanners();
+      } else {
+        toast.error(res.message || 'Không thể thay đổi trạng thái banner');
       }
     } catch {
-      setFeedback({ type: 'error', message: 'Lỗi khi thay đổi trạng thái' });
+      toast.error('Lỗi khi thay đổi trạng thái');
     }
   };
 
@@ -699,16 +735,17 @@ export default function AdminBannersPage() {
         body: JSON.stringify({ removeWhiteBg: nextVal, imageFit: nextFit }),
       });
       if (res.success) {
-        setFeedback({
-          type: 'success',
-          message: nextVal
-            ? `Đã bật Hòa trộn nền Studio cho "${banner.title}"`
-            : `Đã chuyển sang chế độ Khung viền mờ cho "${banner.title}"`,
-        });
+        toast.success(
+          nextVal
+            ? `Đã bật tách nền cho "${banner.title}"`
+            : `Đã chuyển sang chế độ làm mềm viền cho "${banner.title}"`
+        );
         await loadBanners();
+      } else {
+        toast.error(res.message || 'Không thể cập nhật chế độ tách nền');
       }
     } catch {
-      setFeedback({ type: 'error', message: 'Lỗi khi cập nhật chế độ hòa nền' });
+      toast.error('Lỗi khi cập nhật chế độ hòa nền');
     }
   };
 
@@ -716,16 +753,13 @@ export default function AdminBannersPage() {
     return (
       <AccessDenied
         requiredPermission="products"
-        customMessage="Bạn không có quyền quản lý Banner & Slideshow (yêu cầu quyền 'products')."
+        customMessage="Bạn không có quyền quản lý Banner & Slideshow (yêu cầu quyền sản phẩm)."
       />
     );
   }
 
   const activeThemeConfig = getBannerTheme(theme);
   const isPreviewCover = imageFit === 'cover';
-  const showPreviewAmbientPhoto =
-    Boolean(validPreviewImage) &&
-    (isPreviewCover || (!removeWhiteBg && !previewHasLightBg && previewBlendMode === 'scenic'));
 
   const previewImageStyle = isPreviewCover
     ? undefined
@@ -740,101 +774,97 @@ export default function AdminBannersPage() {
     editingBanner && banners.length > 0 && banners[0]._id === editingBanner._id
   );
 
+  const getCategoryLabel = (categoryKey: string) =>
+    CATEGORIES_CONFIG[categoryKey as keyof typeof CATEGORIES_CONFIG]?.label || categoryKey;
+
   return (
     <div className="space-y-6 pb-12">
       {/* 1. Header Section */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b hairline-border">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="w-2 h-2 rounded-full bg-signal-cyan animate-pulse" />
-            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              STOREFRONT TELEMETRY // HERO CAROUSEL STUDIO
-            </span>
-          </div>
-          <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-            <Sliders className="w-6 h-6 text-signal-cyan" />
-            <span>Quản Lý Banner & Slideshow Trang Chủ</span>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2.5">
+            <Sliders className="w-6 h-6 text-sky-700 dark:text-sky-400 flex-shrink-0" aria-hidden="true" />
+            <span>Quản lý Banner &amp; Slideshow trang chủ</span>
           </h1>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Tùy biến slide quảng bá sản phẩm, tự động tách nền trắng hòa quyện vào background tối và xem trước thời gian thực
+          <p className="text-sm text-slate-600 dark:text-zinc-400 mt-1">
+            Tùy chỉnh slide trang chủ, tự động tách nền ảnh sản phẩm và xem trước trực tiếp.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 self-start sm:self-auto">
+        <div className="flex items-center gap-2.5 self-start sm:self-auto flex-wrap">
           <button
             type="button"
             onClick={loadBanners}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-mono font-semibold bg-surface-elevated hover:bg-surface-subtle text-slate-800 dark:text-slate-200 border hairline-border surface-bevel transition-all"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-sans font-semibold bg-surface-elevated hover:bg-surface-subtle text-slate-800 dark:text-zinc-200 border hairline-border surface-bevel transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
             title="Làm mới danh sách"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
             <span>Làm mới</span>
           </button>
 
           <button
             type="button"
             onClick={handleOpenCreate}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold font-mono bg-slate-900 dark:bg-white text-white dark:text-slate-950 hover:opacity-90 transition-all shadow-md active:translate-y-0.5"
+            className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-sans font-semibold bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 transition-colors shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
           >
-            <Plus className="w-4 h-4" />
-            <span>Thêm Banner Mới</span>
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            <span>Thêm banner mới</span>
           </button>
         </div>
       </div>
 
-      {/* Feedback Notification */}
-      {feedback && (
+      {/* Inline Load Error Alert (only for initial/refresh loadBanners failure) */}
+      {loadError && (
         <div
-          className={`flex items-center justify-between p-3.5 rounded-xl border text-xs font-semibold ${
-            feedback.type === 'success'
-              ? 'bg-emerald-500/10 text-emerald-700 dark:text-signal-emerald border-emerald-500/20'
-              : 'bg-rose-500/10 text-rose-700 dark:text-signal-rose border-rose-500/20'
-          }`}
+          role="alert"
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-700 dark:text-rose-400 text-sm font-medium"
         >
           <div className="flex items-center gap-2">
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 flex-shrink-0" />
-            )}
-            <span>{feedback.message}</span>
+            <AlertCircle className="w-5 h-5 flex-shrink-0" aria-hidden="true" />
+            <span>{loadError}</span>
           </div>
           <button
             type="button"
-            onClick={() => setFeedback(null)}
-            className="p-1 hover:opacity-70"
+            onClick={loadBanners}
+            className="min-h-[40px] px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold self-start sm:self-auto transition-colors"
           >
-            <X className="w-3.5 h-3.5" />
+            Thử lại
           </button>
         </div>
       )}
 
-      {/* 2. Stats Telemetry */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      {/* 2. Stats Overview */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         <div className="p-4 rounded-xl bg-surface-card border hairline-border surface-bevel">
-          <span className="text-[10px] font-mono uppercase font-bold text-slate-600 dark:text-slate-400">
-            Tổng Số Slide
+          <span className="text-xs font-sans font-semibold text-slate-600 dark:text-zinc-400">
+            Tổng số slide
           </span>
-          <p className="text-xl font-black text-slate-900 dark:text-white font-mono tabular-nums mt-1">
-            {banners.length} <span className="text-xs font-normal text-slate-500">slides</span>
+          <p className="text-2xl font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-1">
+            {banners.length}{' '}
+            <span className="text-sm font-sans font-normal text-slate-600 dark:text-zinc-400">
+              slide
+            </span>
           </p>
         </div>
 
         <div className="p-4 rounded-xl bg-surface-card border hairline-border surface-bevel">
-          <span className="text-[10px] font-mono uppercase font-bold text-slate-600 dark:text-slate-400">
-            Đang Hoạt Động (Trang Chủ)
+          <span className="text-xs font-sans font-semibold text-slate-600 dark:text-zinc-400">
+            Đang hoạt động
           </span>
-          <p className="text-xl font-black text-emerald-600 dark:text-signal-emerald font-mono tabular-nums mt-1">
-            {banners.filter((b) => b.isActive).length} <span className="text-xs font-normal text-slate-500">active</span>
+          <p className="text-2xl font-bold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums mt-1">
+            {banners.filter((b) => b.isActive).length}{' '}
+            <span className="text-sm font-sans font-normal text-slate-600 dark:text-zinc-400">
+              đang hiển thị
+            </span>
           </p>
         </div>
 
         <div className="p-4 rounded-xl bg-surface-card border hairline-border surface-bevel">
-          <span className="text-[10px] font-mono uppercase font-bold text-slate-600 dark:text-slate-400">
-            Slide Hero Đầu Tiên (#1)
+          <span className="text-xs font-sans font-semibold text-slate-600 dark:text-zinc-400">
+            Slide đầu tiên (#1)
           </span>
-          <p className="text-xs font-bold text-slate-900 dark:text-white truncate mt-2 font-mono">
+          <p className="text-sm font-bold text-slate-900 dark:text-white truncate mt-2 font-sans">
             {banners.length > 0 ? banners[0].title : 'Chưa có banner nào'}
           </p>
         </div>
@@ -842,36 +872,40 @@ export default function AdminBannersPage() {
 
       {/* 3. Banners List */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold uppercase tracking-wider font-mono tabular-nums text-slate-700 dark:text-slate-300">
-            Danh Sách Slideshow ({banners.length})
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+          <h2 className="text-sm font-sans font-bold text-slate-800 dark:text-zinc-200">
+            Danh sách slideshow (<span className="font-mono tabular-nums">{banners.length}</span>)
           </h2>
-          <span className="text-[11px] font-mono text-slate-500">
-            Slide ở trên cùng (#1) sẽ xuất hiện đầu tiên khi khách hàng vào website
+          <span className="text-xs font-sans text-slate-600 dark:text-zinc-400">
+            Slide ở trên cùng (#1) sẽ xuất hiện đầu tiên khi khách hàng vào website.
           </span>
         </div>
 
         {loading ? (
-          <div className="flex flex-col items-center justify-center py-16 bg-surface-card border hairline-border rounded-2xl space-y-3">
-            <Loader2 className="w-8 h-8 text-signal-cyan animate-spin" />
-            <p className="text-xs font-mono text-slate-500">Đang đồng bộ danh sách banner...</p>
+          <div className="flex flex-col items-center justify-center py-16 bg-surface-card border hairline-border rounded-xl space-y-3">
+            <Loader2 className="w-8 h-8 text-sky-700 dark:text-sky-400 animate-spin" aria-hidden="true" />
+            <p className="text-sm font-sans text-slate-600 dark:text-zinc-400">
+              Đang đồng bộ danh sách banner...
+            </p>
           </div>
         ) : banners.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 bg-surface-card border hairline-border rounded-2xl space-y-3 text-center p-6">
-            <div className="w-12 h-12 rounded-2xl bg-surface-elevated flex items-center justify-center text-slate-400 border hairline-border">
-              <Sliders className="w-6 h-6" />
+          <div className="flex flex-col items-center justify-center py-16 bg-surface-card border hairline-border rounded-xl space-y-3 text-center p-6">
+            <div className="w-12 h-12 rounded-xl bg-surface-elevated flex items-center justify-center text-slate-600 dark:text-zinc-400 border hairline-border">
+              <Sliders className="w-6 h-6" aria-hidden="true" />
             </div>
-            <p className="text-sm font-bold text-slate-800 dark:text-slate-200">Chưa có banner nào trong hệ thống</p>
-            <p className="text-xs text-slate-500 max-w-sm">
-              Tạo banner đầu tiên để hiển thị trên slideshow trang chủ hoặc khởi động lại server để nạp 3 slide mặc định.
+            <p className="text-base font-bold text-slate-900 dark:text-white">
+              Chưa có banner nào trong hệ thống
+            </p>
+            <p className="text-sm text-slate-600 dark:text-zinc-400 max-w-sm">
+              Tạo banner đầu tiên để hiển thị trên slideshow trang chủ.
             </p>
             <button
               type="button"
               onClick={handleOpenCreate}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold font-mono bg-slate-900 dark:bg-white text-white dark:text-slate-950 hover:opacity-90 transition-all"
+              className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-sans font-semibold bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 transition-colors shadow-sm"
             >
-              <Plus className="w-4 h-4" />
-              <span>Thêm Slide Đầu Tiên</span>
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              <span>Thêm slide đầu tiên</span>
             </button>
           </div>
         ) : (
@@ -883,40 +917,42 @@ export default function AdminBannersPage() {
               return (
                 <div
                   key={banner._id}
-                  className={`p-4 rounded-2xl bg-surface-card border hairline-border surface-bevel transition-all flex flex-col md:flex-row md:items-center gap-4 ${
-                    !banner.isActive ? 'opacity-60 bg-surface-subtle/20' : ''
+                  className={`p-4 rounded-xl bg-surface-card border hairline-border surface-bevel transition-all flex flex-col md:flex-row md:items-center gap-4 ${
+                    !banner.isActive ? 'opacity-70 bg-surface-subtle/20' : ''
                   }`}
                 >
                   {/* Order Badge + Reorder controls */}
-                  <div className="flex items-center md:flex-col gap-1 md:gap-1.5 justify-between md:justify-center flex-shrink-0">
+                  <div className="flex items-center md:flex-col gap-2 justify-between md:justify-center flex-shrink-0">
                     <div
-                      className={`inline-flex items-center justify-center font-mono tabular-nums font-black text-xs px-2.5 py-1 rounded-lg border ${
+                      className={`inline-flex items-center justify-center font-sans font-bold text-xs px-2.5 py-1 rounded-lg border ${
                         isFirst
-                          ? 'bg-amber-500/20 text-amber-600 dark:text-amber-300 border-amber-500/30'
-                          : 'bg-surface-elevated text-slate-700 dark:text-slate-300 border-slate-300 dark:border-white/10'
+                          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30'
+                          : 'bg-surface-elevated text-slate-700 dark:text-zinc-300 hairline-border font-mono tabular-nums'
                       }`}
                     >
-                      {isFirst ? '#1 HERO' : `#${index + 1}`}
+                      {isFirst ? '#1 Chính' : `#${index + 1}`}
                     </div>
 
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => handleMove(banner._id, 'up')}
                         disabled={isFirst}
-                        className="w-7 h-7 rounded-lg bg-surface-elevated hover:bg-surface-subtle disabled:opacity-30 disabled:pointer-events-none hairline-border flex items-center justify-center text-slate-600 dark:text-slate-300 transition-colors"
+                        aria-label={`Di chuyển banner "${banner.title}" lên`}
+                        className="w-10 h-10 rounded-lg bg-surface-elevated hover:bg-surface-subtle disabled:opacity-35 disabled:pointer-events-none hairline-border flex items-center justify-center text-slate-700 dark:text-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
                         title="Di chuyển lên trên"
                       >
-                        <ArrowUp className="w-3.5 h-3.5" />
+                        <ArrowUp className="w-4 h-4" aria-hidden="true" />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleMove(banner._id, 'down')}
                         disabled={isLast}
-                        className="w-7 h-7 rounded-lg bg-surface-elevated hover:bg-surface-subtle disabled:opacity-30 disabled:pointer-events-none hairline-border flex items-center justify-center text-slate-600 dark:text-slate-300 transition-colors"
+                        aria-label={`Di chuyển banner "${banner.title}" xuống`}
+                        className="w-10 h-10 rounded-lg bg-surface-elevated hover:bg-surface-subtle disabled:opacity-35 disabled:pointer-events-none hairline-border flex items-center justify-center text-slate-700 dark:text-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
                         title="Di chuyển xuống dưới"
                       >
-                        <ArrowDown className="w-3.5 h-3.5" />
+                        <ArrowDown className="w-4 h-4" aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -925,107 +961,118 @@ export default function AdminBannersPage() {
                   <BannerCardThumbnail banner={banner} />
 
                   {/* Info */}
-                  <div className="flex-1 min-w-0 space-y-1">
+                  <div className="flex-1 min-w-0 space-y-1.5">
                     <div className="flex items-center gap-2 flex-wrap">
                       {banner.badge && (
-                        <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-surface-elevated text-slate-700 dark:text-slate-300 hairline-border">
+                        <span className="px-2 py-0.5 rounded-md text-xs font-sans font-semibold bg-surface-elevated text-slate-700 dark:text-zinc-300 hairline-border">
                           {banner.badge}
                         </span>
                       )}
                       {banner.tag && (
-                        <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-white/10 text-slate-600 dark:text-slate-300 hairline-border">
+                        <span className="px-2 py-0.5 rounded-md text-xs font-sans font-semibold bg-surface-elevated text-slate-700 dark:text-zinc-300 hairline-border">
                           {banner.tag}
                         </span>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => handleQuickToggleBlend(banner)}
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-bold border transition-colors ${
-                          banner.removeWhiteBg
-                            ? 'bg-cyan-500/15 text-cyan-600 dark:text-signal-cyan border-cyan-500/30 hover:bg-cyan-500/25'
-                            : 'bg-surface-elevated text-slate-500 dark:text-slate-400 hairline-border hover:text-signal-cyan'
-                        }`}
-                        title="Bấm để bật/tắt chế độ Hòa trộn nền Studio thông minh"
-                      >
-                        <Sparkles className="w-2.5 h-2.5" />
-                        <span>{banner.removeWhiteBg ? 'HÒA NỀN STUDIO: BẬT' : 'HÒA NỀN TỰ ĐỘNG'}</span>
-                      </button>
                       <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                        className={`px-2 py-0.5 rounded-md text-xs font-sans font-semibold border ${
                           banner.isActive
-                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-signal-emerald border-emerald-500/20'
-                            : 'bg-slate-500/10 text-slate-500 border-slate-500/20'
+                            ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/25'
+                            : 'bg-slate-500/10 text-slate-600 dark:text-zinc-400 border-slate-500/20'
                         }`}
                       >
-                        {banner.isActive ? 'ĐANG HIỂN THỊ' : 'ĐÃ ẨN'}
+                        {banner.isActive ? 'Đang hiển thị' : 'Đã ẩn'}
                       </span>
                     </div>
 
-                    <h3 className="font-bold text-sm sm:text-base text-slate-900 dark:text-white truncate">
+                    <h3 className="font-bold text-base text-slate-900 dark:text-white truncate">
                       {banner.title}
                     </h3>
 
                     {banner.subtitle && (
-                      <p className="text-xs font-mono text-slate-600 dark:text-slate-400 truncate">
+                      <p className="text-sm font-sans text-slate-600 dark:text-zinc-400 truncate">
                         {banner.subtitle}
                       </p>
                     )}
 
-                    <div className="flex items-center gap-3 pt-1 text-[11px] font-mono text-slate-500 flex-wrap">
+                    <div className="flex items-center gap-3 pt-0.5 text-xs text-slate-600 dark:text-zinc-400 flex-wrap">
                       <span className="truncate">
-                        Liên kết: <span className="text-slate-800 dark:text-slate-200">{banner.link}</span>
+                        Liên kết:{' '}
+                        <span className="font-mono text-slate-800 dark:text-zinc-200">
+                          {banner.link}
+                        </span>
                       </span>
                       {banner.productId && (
-                        <span className="inline-flex items-center gap-1 text-cyan-600 dark:text-signal-cyan font-bold">
-                          <Package className="w-3 h-3" />
-                          <span>Kho SP: {typeof banner.productId === 'object' ? banner.productId.name : 'Đã liên kết'}</span>
+                        <span className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-400 font-semibold">
+                          <Package className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>
+                            Sản phẩm:{' '}
+                            {typeof banner.productId === 'object' && banner.productId?.name
+                              ? banner.productId.name
+                              : 'Đã liên kết'}
+                          </span>
                         </span>
                       )}
                     </div>
                   </div>
 
                   {/* Actions */}
-                  <div className="flex items-center gap-2 flex-wrap justify-end pt-2 md:pt-0 border-t md:border-t-0 hairline-border">
+                  <div className="flex items-center gap-2 flex-wrap justify-start sm:justify-end pt-3 md:pt-0 border-t md:border-t-0 hairline-border">
+                    <button
+                      type="button"
+                      onClick={() => handleQuickToggleBlend(banner)}
+                      className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-sans font-semibold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 ${
+                        banner.removeWhiteBg
+                          ? 'bg-sky-500/15 text-sky-700 dark:text-sky-400 border-sky-600/30 dark:border-sky-400/30 hover:bg-sky-500/25'
+                          : 'bg-surface-elevated text-slate-700 dark:text-zinc-300 hairline-border hover:text-sky-700 dark:hover:text-sky-400'
+                      }`}
+                      title="Bấm để bật hoặc tắt chế độ tách nền tự động"
+                    >
+                      <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{banner.removeWhiteBg ? 'Tách nền: Bật' : 'Tách nền: Tắt'}</span>
+                    </button>
+
                     {!isFirst && (
                       <button
                         type="button"
                         onClick={() => handleMakePrimary(banner._id, banner.title)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 transition-colors"
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-sans font-semibold bg-amber-500/10 hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/30 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
                         title="Đưa lên vị trí số 1 ngay lập tức"
                       >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>Đưa Lên Đầu</span>
+                        <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Đưa lên đầu</span>
                       </button>
                     )}
 
                     <button
                       type="button"
                       onClick={() => handleToggleActive(banner)}
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold transition-colors border ${
+                      className={`min-h-[40px] px-3 py-2 rounded-lg text-xs font-sans font-semibold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 ${
                         banner.isActive
-                          ? 'bg-surface-elevated hover:bg-surface-subtle text-slate-700 dark:text-slate-300 hairline-border'
-                          : 'bg-emerald-500/10 text-emerald-600 dark:text-signal-emerald border-emerald-500/30 hover:bg-emerald-500/20'
+                          ? 'bg-surface-elevated hover:bg-surface-subtle text-slate-700 dark:text-zinc-200 hairline-border'
+                          : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20'
                       }`}
                     >
-                      {banner.isActive ? 'Tạm Ẩn' : 'Bật Hiển Thị'}
+                      {banner.isActive ? 'Tạm ẩn' : 'Bật hiển thị'}
                     </button>
 
                     <button
                       type="button"
                       onClick={() => handleOpenEdit(banner)}
-                      className="p-2 rounded-lg bg-surface-elevated hover:bg-surface-subtle text-slate-700 dark:text-slate-200 hairline-border transition-colors"
+                      aria-label={`Chỉnh sửa banner "${banner.title}"`}
+                      className="w-10 h-10 inline-flex items-center justify-center rounded-lg bg-surface-elevated hover:bg-surface-subtle text-slate-700 dark:text-zinc-200 hairline-border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
                       title="Chỉnh sửa slide"
                     >
-                      <Edit2 className="w-4 h-4" />
+                      <Edit2 className="w-4 h-4" aria-hidden="true" />
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => handleDelete(banner._id, banner.title)}
-                      className="p-2 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-signal-rose border border-rose-500/20 transition-colors"
+                      onClick={() => setDeleteTarget({ id: banner._id, title: banner.title })}
+                      aria-label={`Xóa banner "${banner.title}"`}
+                      className="w-10 h-10 inline-flex items-center justify-center rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-400 border border-rose-500/25 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                       title="Xóa slide"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
@@ -1036,30 +1083,45 @@ export default function AdminBannersPage() {
       </div>
 
       {/* =========================================================================
-       * 4. CREATE / EDIT MODAL WITH SYNCHRONIZED 21:9 & MOBILE LIVE PREVIEW
+       * 4. CREATE / EDIT MODAL (xl:grid-cols-12 split + < xl unified scroll)
        * ========================================================================= */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="banner-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4"
+          role="presentation"
         >
-          <div className="relative w-full max-w-4xl bg-surface-card border hairline-border surface-bevel rounded-2xl shadow-2xl overflow-hidden max-h-[94vh] flex flex-col">
+          <div
+            className="fixed inset-0 bg-slate-950/75 backdrop-blur-sm"
+            aria-hidden="true"
+            onClick={() => {
+              if (!modalLoading && !imageUploading) setModalOpen(false);
+            }}
+          />
+          <div
+            ref={bannerModalRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={modalTitleId}
+            onMouseDown={(e) => e.stopPropagation()}
+            className="relative z-10 w-full max-w-4xl xl:max-w-7xl bg-surface-card border hairline-border surface-bevel rounded-xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+          >
             {/* Modal Header */}
-            <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 border-b hairline-border bg-surface-elevated/40 flex-shrink-0">
-              <div>
+            <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 border-b hairline-border bg-surface-elevated/40 flex-shrink-0 gap-3">
+              <div className="min-w-0">
                 <h2
-                  id="banner-modal-title"
-                  className="text-base sm:text-lg font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2"
+                  id={modalTitleId}
+                  className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2"
                 >
-                  <Sliders className="w-5 h-5 text-signal-cyan" />
-                  <span>{editingBanner ? 'Chỉnh Sửa Slide Banner' : 'Thêm Mới Slide Hero Slideshow'}</span>
+                  <Sliders className="w-5 h-5 text-sky-700 dark:text-sky-400 flex-shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    {editingBanner ? 'Chỉnh sửa slide banner' : 'Thêm slide banner mới'}
+                  </span>
                 </h2>
-                <p className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+                <p className="text-xs text-slate-600 dark:text-zinc-400 mt-0.5 truncate">
                   {editingBanner
-                    ? 'Tối ưu hiển thị hòa trộn background và cập nhật thời gian thực'
-                    : 'Giới thiệu sản phẩm mới với công nghệ tách nền & hòa trộn ánh sáng studio'}
+                    ? 'Tùy chỉnh nội dung, màu nền và xem trước trực tiếp'
+                    : 'Thiết kế slide giới thiệu sản phẩm với tự động tách nền'}
                 </p>
               </div>
 
@@ -1067,1011 +1129,1092 @@ export default function AdminBannersPage() {
                 type="button"
                 disabled={modalLoading || imageUploading}
                 onClick={() => setModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-surface-elevated transition-colors disabled:opacity-40"
+                aria-label="Đóng hộp thoại"
+                className="w-10 h-10 inline-flex items-center justify-center rounded-lg text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-white hover:bg-surface-elevated transition-colors disabled:opacity-40 flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
                 title="Đóng (Esc)"
               >
-                <X className="w-5 h-5" />
+                <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
 
-            {/* Modal Form with Pinned Live Preview & Pinned Footer */}
-            <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0 overflow-hidden">
-              {/* =================================================================
-               * PINNED LIVE PREVIEW SECTION (DESKTOP 21:9 & MOBILE VIEWPORT)
-               * ================================================================= */}
-              <div className="px-4 sm:px-6 py-3 border-b hairline-border bg-surface-card/95 backdrop-blur-md flex-shrink-0 space-y-2.5 z-20">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div className="flex items-center gap-2">
-                    <Eye className="w-4 h-4 text-signal-cyan" />
-                    <span className="text-xs font-mono font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
-                      Live Preview Thời Gian Thực
-                    </span>
-                    <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-surface-elevated text-slate-700 dark:text-slate-300 hairline-border">
-                      {activeThemeConfig.label}
-                    </span>
-                    {previewIsProcessing && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-mono text-signal-cyan">
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                        Đang đồng bộ nền...
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {/* Device Switcher: Desktop 21:9 vs Mobile */}
-                    <div className="inline-flex items-center p-0.5 rounded-lg bg-surface-elevated border hairline-border text-[11px] font-mono">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPreviewDevice('desktop');
-                          setPreviewCollapsed(false);
-                        }}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition-all ${
-                          previewDevice === 'desktop' && !previewCollapsed
-                            ? 'bg-surface-card text-slate-950 dark:text-white font-bold shadow-sm hairline-border'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                        }`}
-                      >
-                        <Monitor className="w-3 h-3" />
-                        <span>Desktop 21:9</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPreviewDevice('mobile');
-                          setPreviewCollapsed(false);
-                        }}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition-all ${
-                          previewDevice === 'mobile' && !previewCollapsed
-                            ? 'bg-surface-card text-slate-950 dark:text-white font-bold shadow-sm hairline-border'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                        }`}
-                      >
-                        <Smartphone className="w-3 h-3" />
-                        <span>Mobile</span>
-                      </button>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setPreviewCollapsed((prev) => !prev)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold bg-surface-elevated hover:bg-surface-subtle text-slate-700 dark:text-slate-300 border hairline-border transition-colors"
-                      title={previewCollapsed ? 'Mở rộng khung xem trước' : 'Thu gọn khung xem trước để mở rộng vùng nhập liệu'}
-                    >
-                      {previewCollapsed ? (
-                        <>
-                          <ChevronDown className="w-3.5 h-3.5" />
-                          <span>Mở Preview</span>
-                        </>
-                      ) : (
-                        <>
-                          <ChevronUp className="w-3.5 h-3.5" />
-                          <span>Thu gọn</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {!previewCollapsed &&
-                  (previewDevice === 'desktop' ? (
-                    /* DESKTOP 21:9 PREVIEW */
-                    <div className="relative w-full h-[200px] sm:h-[235px] md:h-[255px] rounded-2xl overflow-hidden border hairline-border surface-bevel shadow-2xl bg-[#070b14] group">
-                      {/* 1. Ambient backdrop & Theme Aura (Always active even before image is chosen) */}
-                      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-                        {validPreviewImage && showPreviewAmbientPhoto && (
-                          <Image
-                            src={validPreviewImage}
-                            alt={title || 'Preview'}
-                            fill
-                            className={`object-cover object-center transition-all duration-500 ${
-                              isPreviewCover
-                                ? 'scale-100 opacity-85'
-                                : 'scale-125 blur-3xl opacity-25 saturate-150 brightness-75'
-                            }`}
-                            unoptimized
-                          />
-                        )}
-
-                        {/* Full-slide harmonious theme aura */}
-                        <div
-                          className="absolute inset-0 opacity-70 transition-all duration-300"
-                          style={{
-                            background: `
-                              radial-gradient(ellipse 65% 80% at 70% 50%, ${activeThemeConfig.accentColor}38 0%, ${activeThemeConfig.accentColor}14 45%, transparent 75%),
-                              radial-gradient(ellipse 50% 60% at 15% 20%, ${activeThemeConfig.accentColor}28 0%, transparent 65%)
-                            `,
-                          }}
-                        />
-                      </div>
-
-                      {/* 2. Smooth dark text-protection scrim */}
-                      <div
-                        className={`absolute inset-0 pointer-events-none z-[1] ${
-                          isPreviewCover
-                            ? 'bg-gradient-to-r from-[#070b14]/95 via-[#070b14]/75 via-[42%] to-[#070b14]/20'
-                            : 'bg-gradient-to-r from-[#070b14] via-[#070b14]/88 via-[34%] to-transparent to-[65%]'
-                        }`}
-                      />
-
-                      {/* 3. Theme accent gradient ABOVE scrim */}
-                      <div
-                        className={`absolute inset-y-0 left-0 w-full sm:w-[55%] bg-gradient-to-r ${activeThemeConfig.gradient} opacity-50 sm:opacity-60 pointer-events-none z-[2] mix-blend-screen transition-all duration-300`}
-                      />
-
-                      {/* Content Overlay */}
-                      <div className="relative h-full max-w-5xl mx-auto px-5 sm:px-9 flex items-center justify-between z-10 text-white">
-                        <div
-                          className={`w-full h-full flex items-center ${
-                            isPreviewCover ? 'justify-between' : 'justify-between'
-                          } gap-4`}
-                        >
-                          {/* Left: Text */}
-                          <div
-                            className={`w-full ${
-                              isPreviewCover ? 'max-w-md' : 'w-[42%] sm:w-[40%]'
-                            } space-y-1 sm:space-y-1.5 py-2.5 z-10`}
-                          >
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              {badge && (
-                                <span
-                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[9px] sm:text-[10px] font-mono font-bold tracking-wider uppercase backdrop-blur-md border ${activeThemeConfig.badgeBg} ${activeThemeConfig.badgeText} ${activeThemeConfig.badgeBorder}`}
-                                >
-                                  <Zap className="w-3 h-3 fill-current" />
-                                  {badge}
-                                </span>
-                              )}
-                              {tag && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[9px] sm:text-[10px] font-mono font-semibold bg-white/10 text-slate-200 backdrop-blur-md border hairline-border">
-                                  <Award className="w-3 h-3" />
-                                  {tag}
-                                </span>
-                              )}
-                            </div>
-
-                            <h3 className="text-sm sm:text-lg md:text-xl font-black tracking-tight leading-tight drop-shadow-md line-clamp-2">
-                              {title || 'Tiêu đề sản phẩm hoặc ưu đãi nổi bật'}
-                            </h3>
-
-                            {subtitle ? (
-                              <p className="text-[10px] sm:text-xs font-semibold text-slate-200/95 font-mono line-clamp-1">
-                                {subtitle}
-                              </p>
-                            ) : (
-                              <p className="text-[10px] font-mono text-slate-400/80 italic line-clamp-1">
-                                Phụ đề thông số kỹ thuật nổi bật sẽ hiển thị tại đây...
-                              </p>
-                            )}
-
-                            {desc && (
-                              <p className="text-[9px] sm:text-[10px] text-slate-300/90 line-clamp-2">
-                                {desc}
-                              </p>
-                            )}
-
-                            <div className="pt-1 flex items-center gap-2 flex-wrap">
-                              <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg font-bold text-[11px] bg-white text-slate-950 shadow-md">
-                                <span>{cta || 'Khám Phá Ngay'}</span>
-                                <ArrowRight className="w-3 h-3" />
-                              </span>
-
-                              {showSecondaryBtn && (
-                                <span className="inline-flex items-center px-2.5 py-1.5 rounded-lg font-semibold text-[11px] bg-white/10 text-white backdrop-blur-md border hairline-border">
-                                  {secondaryCta || 'Xem tất cả sản phẩm'}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Right: Harmonized Product Showcase or Non-overlapping Studio Placeholder */}
-                          {!isPreviewCover ? (
-                            <div className="w-[58%] sm:w-[60%] h-full flex items-center justify-center p-2 sm:p-4 relative isolate">
-                              {/* Seamless Studio Lighting Stage */}
-                              <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
-                                <div
-                                  className="w-[86%] h-[82%] rounded-full blur-2xl opacity-50 transition-all duration-300"
-                                  style={{
-                                    background: `radial-gradient(ellipse at 52% 48%, ${activeThemeConfig.accentColor}55 0%, ${activeThemeConfig.accentColor}20 48%, transparent 76%)`,
-                                  }}
-                                />
-                                <div
-                                  className="absolute w-[68%] h-[64%] rounded-full blur-xl"
-                                  style={{
-                                    background:
-                                      previewBlendMode === 'cutout'
-                                        ? 'radial-gradient(ellipse at 50% 48%, rgba(226, 232, 240, 0.22) 0%, rgba(148, 163, 184, 0.08) 50%, transparent 75%)'
-                                        : 'radial-gradient(ellipse at 50% 48%, rgba(255, 255, 255, 0.14) 0%, transparent 70%)',
-                                  }}
-                                />
-                                <div className="absolute bottom-3 sm:bottom-4 w-[58%] h-4 bg-black/80 rounded-[100%] blur-lg" />
-                              </div>
-
-                              {validPreviewImage ? (
-                                <div className="relative w-full h-[88%] max-h-[205px] flex items-center justify-center">
-                                  <Image
-                                    src={previewDisplaySrc || validPreviewImage}
-                                    alt={title || 'Preview Product'}
-                                    fill
-                                    className={`${
-                                      previewBlendMode !== 'cutout'
-                                        ? 'object-cover rounded-2xl'
-                                        : 'object-contain'
-                                    } object-center transition-all duration-300 ${
-                                      previewBlendMode === 'cutout'
-                                        ? 'drop-shadow-[0_20px_36px_rgba(0,0,0,0.85)]'
-                                        : 'drop-shadow-[0_15px_28px_rgba(0,0,0,0.65)]'
-                                    }`}
-                                    style={previewImageStyle}
-                                    unoptimized
-                                  />
-                                </div>
-                              ) : (
-                                <div className="relative z-10 w-full max-w-[290px] h-[145px] sm:h-[165px] rounded-2xl border border-dashed border-white/20 bg-white/[0.03] backdrop-blur-sm flex flex-col items-center justify-center text-center p-4">
-                                  <Sliders className="w-6 h-6 text-cyan-400/70 mb-1.5" />
-                                  <p className="text-[11px] font-mono font-bold text-slate-200">
-                                    Vùng Hiển Thị Ảnh Sản Phẩm Studio
-                                  </p>
-                                  <p className="text-[10px] font-mono text-slate-400 mt-0.5">
-                                    Chọn nhanh sản phẩm từ kho hoặc tải ảnh bên dưới
-                                  </p>
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            !validPreviewImage && (
-                              <div className="hidden sm:flex items-center justify-center px-4 py-3 rounded-xl border border-dashed border-white/20 bg-black/40 backdrop-blur-sm text-right">
-                                <span className="text-[11px] font-mono text-slate-300">
-                                  Chế độ Cover 21:9 — Hãy tải ảnh nền tràn khung
-                                </span>
-                              </div>
-                            )
-                          )}
-                        </div>
-                      </div>
-
-                      <span className="absolute bottom-2 right-2 text-[9px] font-mono uppercase px-2.5 py-0.5 rounded-md bg-black/75 text-cyan-300 backdrop-blur-sm border border-white/10 z-20">
-                        {activeThemeConfig.label} •{' '}
-                        {isPreviewCover
-                          ? 'Cover 21:9'
-                          : previewBlendMode === 'cutout'
-                          ? '✨ Đã Tách Nền & Hòa Trộn Studio'
-                          : '🎨 Làm Mềm Viền Tự Nhiên'}
-                      </span>
-                    </div>
-                  ) : (
-                    /* MOBILE VIEWPORT PREVIEW (MIRRORS HEROSLIDER MOBILE) */
-                    <div className="relative w-full max-w-[380px] mx-auto h-[230px] rounded-2xl overflow-hidden border hairline-border surface-bevel shadow-2xl bg-[#070b14]">
-                      {/* Base Atmospheric Layer */}
-                      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-                        {validPreviewImage && showPreviewAmbientPhoto && (
-                          <Image
-                            src={validPreviewImage}
-                            alt={title || 'Mobile Preview'}
-                            fill
-                            className={`object-cover object-center ${
-                              isPreviewCover
-                                ? 'scale-100 opacity-85'
-                                : 'scale-125 blur-2xl opacity-25 saturate-150 brightness-75'
-                            }`}
-                            unoptimized
-                          />
-                        )}
-                        <div
-                          className="absolute inset-0 opacity-70"
-                          style={{
-                            background: `radial-gradient(ellipse 75% 80% at 70% 35%, ${activeThemeConfig.accentColor}40 0%, transparent 75%)`,
-                          }}
-                        />
-                      </div>
-
-                      {/* Mobile Bottom-to-Top Scrim */}
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#070b14] via-[#070b14]/92 via-[54%] to-transparent to-[86%] pointer-events-none z-[1]" />
-                      <div
-                        className={`absolute inset-y-0 left-0 w-full bg-gradient-to-r ${activeThemeConfig.gradient} opacity-45 pointer-events-none z-[2] mix-blend-screen`}
-                      />
-
-                      {/* Upper-Right Mobile Product Showcase */}
-                      {!isPreviewCover ? (
-                        <div className="absolute right-3 top-2.5 w-[42%] h-[96px] pointer-events-none flex items-center justify-center z-[5] isolate">
-                          <div
-                            className="absolute inset-0 rounded-full blur-xl opacity-50"
-                            style={{
-                              background: `radial-gradient(circle, ${activeThemeConfig.accentColor}60 0%, transparent 72%)`,
-                            }}
-                          />
-                          {validPreviewImage ? (
-                            <div className="relative w-full h-full">
-                              <Image
-                                src={previewDisplaySrc || validPreviewImage}
-                                alt={title || 'Mobile Product'}
-                                fill
-                                className="object-contain object-center drop-shadow-[0_10px_20px_rgba(0,0,0,0.85)]"
-                                style={previewImageStyle}
-                                unoptimized
-                              />
-                            </div>
-                          ) : (
-                            <div className="w-full h-full rounded-xl border border-dashed border-white/20 bg-white/[0.04] flex flex-col items-center justify-center p-2 text-center">
-                              <Sliders className="w-4 h-4 text-cyan-400/70 mb-0.5" />
-                              <span className="text-[8px] font-mono text-slate-300">Ảnh SP Mobile</span>
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        !validPreviewImage && (
-                          <div className="absolute right-3 top-2.5 px-2.5 py-1.5 rounded-lg border border-dashed border-white/20 bg-black/50 backdrop-blur-sm z-[5]">
-                            <span className="text-[8px] font-mono text-slate-300">
-                              Cover Mobile — Chưa chọn ảnh
-                            </span>
-                          </div>
-                        )
-                      )}
-
-                      {/* Bottom Typography & Action Buttons */}
-                      <div className="relative h-full px-4 pt-12 pb-3 flex flex-col justify-end z-10 text-white space-y-1">
-                        <div className="flex items-center gap-1 flex-wrap max-w-[60%]">
-                          {badge && (
-                            <span
-                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[8px] font-mono font-bold uppercase border ${activeThemeConfig.badgeBg} ${activeThemeConfig.badgeText} ${activeThemeConfig.badgeBorder}`}
-                            >
-                              <Zap className="w-2.5 h-2.5 fill-current" />
-                              <span className="truncate max-w-[115px]">{badge}</span>
-                            </span>
-                          )}
-                          {tag && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[8px] font-mono font-semibold bg-white/10 text-slate-200 border hairline-border">
-                              <Award className="w-2.5 h-2.5" />
-                              <span className="truncate max-w-[75px]">{tag}</span>
-                            </span>
-                          )}
-                        </div>
-                        <h3 className="text-sm font-black tracking-tight leading-snug line-clamp-1">
-                          {title || 'Tiêu đề sản phẩm trên Mobile'}
-                        </h3>
-                        {subtitle && (
-                          <p className="text-[10px] font-mono text-slate-200/95 line-clamp-1">{subtitle}</p>
-                        )}
-                        {desc && (
-                          <p className="text-[9px] text-slate-300/90 line-clamp-1">{desc}</p>
-                        )}
-                        <div className="pt-1 flex items-center gap-2">
-                          <span className="inline-flex items-center gap-1 px-3 py-1 rounded-lg font-bold text-[10px] bg-white text-slate-950 shadow">
-                            <span>{cta || 'Khám Phá Ngay'}</span>
-                            <ArrowRight className="w-2.5 h-2.5" />
-                          </span>
-                          {showSecondaryBtn && (
-                            <span className="inline-flex items-center px-2.5 py-1 rounded-lg font-semibold text-[10px] bg-white/10 text-white border hairline-border truncate max-w-[130px]">
-                              {secondaryCta || 'Xem tất cả'}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <span className="absolute top-2 left-3 text-[8px] font-mono uppercase px-2 py-0.5 rounded bg-black/70 text-cyan-300 border border-white/10 z-20">
-                        Mobile Viewport (380px)
-                      </span>
-                    </div>
-                  ))}
-              </div>
-
-              {/* Scrollable Form Fields Container */}
-              <div className="p-4 sm:p-6 overflow-y-auto space-y-5 flex-1">
+            {/* Modal Form Body */}
+            <form noValidate onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0 overflow-hidden">
+              <div className="flex-1 min-h-0 flex flex-col xl:grid xl:grid-cols-12 overflow-y-auto xl:overflow-hidden">
                 {/* =================================================================
-                 * 1. QUICK PRODUCT PICKER FROM INVENTORY
+                 * LIVE PREVIEW COLUMN (xl:col-span-5 sticky right; < xl collapsible in scroll flow)
                  * ================================================================= */}
-                <div className="p-4 rounded-xl bg-surface-elevated/50 hairline-border surface-bevel space-y-3">
+                <div className="xl:col-span-5 xl:order-2 xl:border-l xl:border-b-0 border-b hairline-border bg-surface-elevated/30 p-4 sm:p-5 xl:overflow-y-auto space-y-3">
                   <div className="flex items-center justify-between flex-wrap gap-2">
-                    <label className="block text-xs font-mono font-bold uppercase text-slate-800 dark:text-slate-200">
-                      Chọn nhanh sản phẩm từ kho (Tự động trích xuất thông số, ảnh, màu theme & ưu đãi)
-                    </label>
-                    {selectedProductInfo && (
-                      <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Eye className="w-4 h-4 text-sky-700 dark:text-sky-400 flex-shrink-0" aria-hidden="true" />
+                      <span className="text-xs font-sans font-bold uppercase tracking-wide text-slate-800 dark:text-zinc-200">
+                        Xem trước trực tiếp
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md text-xs font-sans font-semibold bg-surface-elevated text-slate-700 dark:text-zinc-300 hairline-border">
+                        {activeThemeConfig.label}
+                      </span>
+                      {previewIsProcessing && (
+                        <span className="inline-flex items-center gap-1 text-xs font-sans text-sky-700 dark:text-sky-400">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                          Đang xử lý ảnh...
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {/* Device Switcher: Desktop 21:9 vs Mobile */}
+                      <div className="inline-flex items-center p-1 rounded-lg bg-surface-elevated border hairline-border text-xs font-sans">
                         <button
                           type="button"
-                          onClick={() => handleSelectProduct(selectedProductInfo)}
-                          className="text-[11px] font-mono text-cyan-600 dark:text-signal-cyan hover:underline"
-                          title="Đồng bộ lại tiêu đề, thông số, ảnh và ưu đãi từ sản phẩm này"
+                          onClick={() => {
+                            setPreviewDevice('desktop');
+                            setPreviewCollapsed(false);
+                          }}
+                          className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 ${
+                            previewDevice === 'desktop'
+                              ? 'bg-surface-card text-slate-950 dark:text-white font-semibold shadow-sm hairline-border'
+                              : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
+                          }`}
                         >
-                          Đồng bộ lại thông số SP
+                          <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Desktop 21:9</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => {
-                            setSelectedProductInfo(null);
-                            setProductId(null);
+                            setPreviewDevice('mobile');
+                            setPreviewCollapsed(false);
                           }}
-                          className="text-[11px] font-mono text-rose-600 dark:text-signal-rose hover:underline"
+                          className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 ${
+                            previewDevice === 'mobile'
+                              ? 'bg-surface-card text-slate-950 dark:text-white font-semibold shadow-sm hairline-border'
+                              : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
+                          }`}
                         >
-                          Hủy liên kết SP
+                          <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Mobile</span>
                         </button>
                       </div>
-                    )}
+
+                      <button
+                        type="button"
+                        onClick={() => setPreviewCollapsed((prev) => !prev)}
+                        className="xl:hidden min-h-[40px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-sans font-semibold bg-surface-elevated hover:bg-surface-subtle text-slate-700 dark:text-zinc-200 border hairline-border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
+                        title={
+                          previewCollapsed
+                            ? 'Mở rộng khung xem trước'
+                            : 'Thu gọn khung xem trước để mở rộng vùng nhập liệu'
+                        }
+                      >
+                        {previewCollapsed ? (
+                          <>
+                            <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                            <span>Mở xem trước</span>
+                          </>
+                        ) : (
+                          <>
+                            <ChevronUp className="w-4 h-4" aria-hidden="true" />
+                            <span>Thu gọn</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="relative">
-                    <div className="relative">
-                      <input
-                        type="text"
-                        placeholder="Bấm vào đây để chọn sản phẩm gợi ý hoặc gõ tên sản phẩm cần tìm..."
-                        value={productSearch}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setProductSearch(val);
-                          if (!val.trim()) {
-                            setProductResults([]);
-                            setSearchingProducts(false);
-                          } else {
-                            setSearchingProducts(true);
-                          }
-                          setShowProductDropdown(true);
-                        }}
-                        onFocus={() => setShowProductDropdown(true)}
-                        onBlur={() => {
-                          setTimeout(() => {
-                            setShowProductDropdown(false);
-                          }, 200);
-                        }}
-                        className="w-full pl-9 pr-4 py-2 text-xs rounded-xl bg-surface-card border hairline-border text-slate-900 dark:text-white placeholder:text-slate-500 focus:outline-none focus:border-signal-cyan font-mono"
-                      />
-                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      {searchingProducts && (
-                        <Loader2 className="w-4 h-4 text-signal-cyan animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
+                  <div className={previewCollapsed ? 'hidden xl:block' : 'block'}>
+                    {previewDevice === 'desktop' ? (
+                      /* DESKTOP 21:9 PREVIEW (SYNCHRONIZED WITH HEROSLIDER) */
+                      <div className="relative w-full h-[185px] sm:h-[220px] xl:h-auto xl:aspect-[21/9] xl:min-h-[195px] xl:max-h-[260px] rounded-xl overflow-hidden border hairline-border surface-bevel shadow-xl bg-slate-950 group">
+                        {/* 1. Background Layer (cover image only when isPreviewCover is enabled) */}
+                        <div className="absolute inset-0 overflow-hidden pointer-events-none">
+                          {isPreviewCover && validPreviewImage && (
+                            <Image
+                              src={validPreviewImage}
+                              alt={title || 'Xem trước banner'}
+                              fill
+                              className="object-cover object-center opacity-85"
+                              unoptimized
+                            />
+                          )}
+
+                          <div
+                            className="absolute inset-0 opacity-25 transition-all duration-300"
+                            style={{
+                              background: `radial-gradient(ellipse 65% 80% at 72% 48%, ${activeThemeConfig.accentColor}40 0%, transparent 72%)`,
+                            }}
+                          />
+                        </div>
+
+                        {/* 2. Dark text-protection scrim */}
+                        <div
+                          className={`absolute inset-0 pointer-events-none z-[1] ${
+                            isPreviewCover
+                              ? 'bg-gradient-to-r from-slate-950/95 via-slate-950/75 via-[42%] to-slate-950/20'
+                              : 'bg-gradient-to-r from-slate-950 via-slate-950/88 via-[36%] to-transparent to-[68%]'
+                          }`}
+                        />
+
+                        {/* 3. Subtle theme accent gradient */}
+                        <div
+                          className={`absolute inset-y-0 left-0 w-full sm:w-[55%] bg-gradient-to-r ${activeThemeConfig.gradient} opacity-35 pointer-events-none z-[2] transition-all duration-300`}
+                        />
+
+                        {/* Content Overlay */}
+                        <div className="relative h-full max-w-5xl mx-auto px-4 sm:px-6 flex items-center justify-between z-10 text-white">
+                          <div className="w-full h-full flex items-center justify-between gap-3">
+                            {/* Left: Text */}
+                            <div
+                              className={`w-full ${
+                                isPreviewCover ? 'max-w-md' : 'w-[46%] sm:w-[44%]'
+                              } space-y-1 py-2 z-10`}
+                            >
+                              <div className="flex items-center gap-1 flex-wrap">
+                                {badge && (
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[8px] sm:text-[9px] font-sans font-bold tracking-wide uppercase border ${activeThemeConfig.badgeBg} ${activeThemeConfig.badgeText} ${activeThemeConfig.badgeBorder}`}
+                                  >
+                                    <Zap className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+                                    <span className="truncate max-w-[140px]">{badge}</span>
+                                  </span>
+                                )}
+                                {tag && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[8px] sm:text-[9px] font-sans font-semibold bg-white/10 text-slate-100 border border-white/20">
+                                    <Award className="w-2.5 h-2.5" aria-hidden="true" />
+                                    <span className="truncate max-w-[90px]">{tag}</span>
+                                  </span>
+                                )}
+                              </div>
+
+                              <h3 className="text-xs sm:text-base xl:text-sm 2xl:text-base font-bold tracking-tight leading-tight text-white line-clamp-2">
+                                {title || 'Tiêu đề sản phẩm hoặc ưu đãi nổi bật'}
+                              </h3>
+
+                              {subtitle ? (
+                                <p className="text-[10px] font-medium text-slate-200 line-clamp-1">
+                                  {subtitle}
+                                </p>
+                              ) : (
+                                <p className="text-[10px] text-slate-400 italic line-clamp-1">
+                                  Phụ đề thông số kỹ thuật sẽ hiển thị tại đây...
+                                </p>
+                              )}
+
+                              {desc && (
+                                <p className="text-[9px] text-slate-300 line-clamp-2 hidden sm:block">
+                                  {desc}
+                                </p>
+                              )}
+
+                              <div className="pt-1 flex items-center gap-1.5 flex-wrap">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold text-[10px] bg-sky-400 text-slate-950 shadow-sm">
+                                  <span>{cta || 'Khám phá ngay'}</span>
+                                  <ArrowRight className="w-2.5 h-2.5" aria-hidden="true" />
+                                </span>
+
+                                {showSecondaryBtn && (
+                                  <span className="inline-flex items-center px-2 py-1 rounded-md font-semibold text-[10px] bg-white/10 text-white border border-white/25 truncate max-w-[125px]">
+                                    {secondaryCta || 'Xem tất cả sản phẩm'}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Right: Harmonized Product Showcase */}
+                            {!isPreviewCover ? (
+                              <div className="w-[54%] sm:w-[56%] h-full flex items-center justify-center p-2 sm:p-3 relative">
+                                {validPreviewImage ? (
+                                  <div className="relative w-full h-[88%] max-h-[190px] flex items-center justify-center">
+                                    <Image
+                                      src={previewDisplaySrc || validPreviewImage}
+                                      alt={title || 'Xem trước sản phẩm'}
+                                      fill
+                                      className={`${
+                                        previewBlendMode !== 'cutout'
+                                          ? 'object-cover rounded-xl'
+                                          : 'object-contain'
+                                      } object-center transition-all duration-300 ${
+                                        previewBlendMode === 'cutout'
+                                          ? 'drop-shadow-[0_20px_36px_rgba(0,0,0,0.7)]'
+                                          : 'drop-shadow-[0_14px_28px_rgba(0,0,0,0.55)]'
+                                      }`}
+                                      style={previewImageStyle}
+                                      unoptimized
+                                    />
+                                  </div>
+                                ) : (
+                                  <div className="relative z-10 w-full max-w-[260px] h-[130px] sm:h-[145px] rounded-xl border border-dashed border-white/20 bg-white/[0.03] flex flex-col items-center justify-center text-center p-3">
+                                    <Sliders className="w-5 h-5 text-sky-400/80 mb-1" aria-hidden="true" />
+                                    <p className="text-[11px] font-sans font-semibold text-slate-200">
+                                      Vùng hiển thị ảnh sản phẩm
+                                    </p>
+                                    <p className="text-[10px] font-sans text-slate-400 mt-0.5">
+                                      Chọn sản phẩm hoặc tải ảnh lên
+                                    </p>
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              !validPreviewImage && (
+                                <div className="hidden sm:flex items-center justify-center px-3 py-2.5 rounded-xl border border-dashed border-white/20 bg-black/40 text-right">
+                                  <span className="text-[11px] font-sans text-slate-300">
+                                    Chế độ tràn khung 21:9 — Hãy tải ảnh nền
+                                  </span>
+                                </div>
+                              )
+                            )}
+                          </div>
+                        </div>
+
+                        <span className="absolute bottom-2 right-2 text-[9px] font-sans font-semibold px-2 py-0.5 rounded bg-black/75 text-sky-300 backdrop-blur-sm border border-white/10 z-20">
+                          {activeThemeConfig.label} •{' '}
+                          {isPreviewCover
+                            ? 'Tràn khung 21:9'
+                            : previewBlendMode === 'cutout'
+                            ? 'Đã tách nền'
+                            : 'Làm mềm viền'}
+                        </span>
+                      </div>
+                    ) : (
+                      /* MOBILE VIEWPORT PREVIEW (SYNCHRONIZED WITH HEROSLIDER MOBILE FLEX-COL-REVERSE) */
+                      <div className="relative w-full max-w-[380px] mx-auto min-h-[265px] rounded-xl overflow-hidden border hairline-border surface-bevel shadow-xl bg-slate-950 flex flex-col">
+                        {/* 1. Background Layer (cover image only when isPreviewCover is enabled) */}
+                        <div className="absolute inset-0 overflow-hidden pointer-events-none">
+                          {isPreviewCover && validPreviewImage && (
+                            <Image
+                              src={validPreviewImage}
+                              alt={title || 'Xem trước trên điện thoại'}
+                              fill
+                              className="object-cover object-center opacity-85"
+                              unoptimized
+                            />
+                          )}
+                          <div
+                            className="absolute inset-0 opacity-25"
+                            style={{
+                              background: `radial-gradient(ellipse 65% 80% at 72% 48%, ${activeThemeConfig.accentColor}40 0%, transparent 72%)`,
+                            }}
+                          />
+                        </div>
+
+                        {/* 2. Mobile Bottom-to-Top Scrim */}
+                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/85 via-[55%] to-slate-950/30 pointer-events-none z-[1]" />
+
+                        {/* 3. Subtle Theme Accent Gradient */}
+                        <div
+                          className={`absolute inset-y-0 left-0 w-full bg-gradient-to-r ${activeThemeConfig.gradient} opacity-25 pointer-events-none z-[2]`}
+                        />
+
+                        <span className="absolute top-2 left-3 text-[9px] font-sans font-semibold px-2 py-0.5 rounded bg-black/70 text-sky-300 border border-white/10 z-20">
+                          Khung Mobile (380px)
+                        </span>
+
+                        {/* 4. Non-overlapping Stacked Content & Product Showcase */}
+                        <div className="relative flex-1 px-4 pt-9 pb-3.5 z-10 text-white flex items-center">
+                          <div
+                            className={`w-full flex ${
+                              isPreviewCover
+                                ? 'flex-col justify-center'
+                                : 'flex-col-reverse items-center justify-between'
+                            } gap-2.5`}
+                          >
+                            {/* Copy & Action Buttons */}
+                            <div className="w-full flex flex-col justify-center space-y-1 z-10">
+                              {(badge || tag) && (
+                                <div className="flex items-center gap-1 flex-wrap">
+                                  {badge && (
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[8px] font-sans font-bold uppercase border ${activeThemeConfig.badgeBg} ${activeThemeConfig.badgeText} ${activeThemeConfig.badgeBorder}`}
+                                    >
+                                      <Zap className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+                                      <span className="truncate max-w-[150px]">{badge}</span>
+                                    </span>
+                                  )}
+                                  {tag && (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[8px] font-sans font-semibold bg-white/10 text-slate-100 border border-white/20">
+                                      <Award className="w-2.5 h-2.5" aria-hidden="true" />
+                                      <span className="truncate max-w-[90px]">{tag}</span>
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                              <h3 className="text-sm font-bold tracking-tight leading-snug text-white line-clamp-2">
+                                {title || 'Tiêu đề sản phẩm trên Mobile'}
+                              </h3>
+                              {subtitle && (
+                                <p className="text-[10px] font-sans text-slate-200 line-clamp-1">
+                                  {subtitle}
+                                </p>
+                              )}
+                              {desc && (
+                                <p className="text-[9px] text-slate-300 line-clamp-2">{desc}</p>
+                              )}
+                              <div className="pt-1 flex items-center gap-2 flex-wrap">
+                                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-md font-semibold text-[10px] bg-sky-400 text-slate-950 shadow-sm">
+                                  <span>{cta || 'Khám phá ngay'}</span>
+                                  <ArrowRight className="w-2.5 h-2.5" aria-hidden="true" />
+                                </span>
+                                {showSecondaryBtn && (
+                                  <span className="inline-flex items-center px-2.5 py-1 rounded-md font-semibold text-[10px] bg-white/10 text-white border border-white/25 truncate max-w-[140px]">
+                                    {secondaryCta || 'Xem tất cả'}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Normal-flow Mobile Product Showcase above copy (or cover placeholder) */}
+                            {!isPreviewCover ? (
+                              <div className="relative w-full h-[98px] flex items-center justify-center shrink-0 pointer-events-none">
+                                {validPreviewImage ? (
+                                  <div className="relative w-full h-full">
+                                    <Image
+                                      src={previewDisplaySrc || validPreviewImage}
+                                      alt={title || 'Ảnh sản phẩm trên mobile'}
+                                      fill
+                                      className={`${
+                                        previewBlendMode !== 'cutout'
+                                          ? 'object-cover rounded-lg'
+                                          : 'object-contain'
+                                      } object-center drop-shadow-[0_12px_24px_rgba(0,0,0,0.6)]`}
+                                      style={previewImageStyle}
+                                      unoptimized
+                                    />
+                                  </div>
+                                ) : (
+                                  <div className="w-full h-full rounded-xl border border-dashed border-white/20 bg-white/[0.04] flex flex-col items-center justify-center p-2 text-center">
+                                    <Sliders className="w-4 h-4 text-sky-400/80 mb-0.5" aria-hidden="true" />
+                                    <span className="text-[9px] font-sans text-slate-300">
+                                      Ảnh sản phẩm
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              !validPreviewImage && (
+                                <div className="px-2.5 py-1.5 rounded-lg border border-dashed border-white/20 bg-black/40 self-start">
+                                  <span className="text-[9px] font-sans text-slate-300">
+                                    Chưa chọn ảnh nền
+                                  </span>
+                                </div>
+                              )
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Preview helper note on xl */}
+                    <p className="hidden xl:block text-xs text-slate-600 dark:text-zinc-400 mt-2">
+                      Khung xem trước cập nhật đồng bộ theo màu nền, ảnh sản phẩm và chế độ hiển thị bên trái.
+                    </p>
+                  </div>
+                </div>
+
+                {/* =================================================================
+                 * SCROLLABLE FORM FIELDS COLUMN (xl:col-span-7)
+                 * ================================================================= */}
+                <div className="xl:col-span-7 xl:order-1 xl:overflow-y-auto p-4 sm:p-6 space-y-5">
+                  {/* 1. QUICK PRODUCT PICKER FROM INVENTORY */}
+                  <div className="p-4 rounded-xl bg-surface-elevated/50 hairline-border surface-bevel space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <label
+                        htmlFor={productSearchId}
+                        className="block text-sm font-sans font-bold text-slate-800 dark:text-zinc-200"
+                      >
+                        Chọn nhanh sản phẩm từ kho
+                      </label>
+                      {selectedProductInfo && (
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectProduct(selectedProductInfo)}
+                            className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-sans font-semibold text-sky-700 dark:text-sky-400 hover:bg-sky-500/10 transition-colors"
+                            title="Đồng bộ lại tiêu đề, thông số, ảnh và ưu đãi từ sản phẩm này"
+                          >
+                            Đồng bộ lại thông số
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedProductInfo(null);
+                              setProductId(null);
+                            }}
+                            className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-sans font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                          >
+                            Hủy liên kết
+                          </button>
+                        </div>
                       )}
                     </div>
 
-                    {/* Dropdown Suggestions (prevent blur when dragging scrollbar via onMouseDown) */}
-                    {showProductDropdown && (
-                      <div
-                        onMouseDown={(e) => e.preventDefault()}
-                        className="absolute top-full left-0 right-0 mt-1 z-30 bg-surface-card border hairline-border rounded-xl shadow-2xl max-h-60 overflow-y-auto p-1.5 space-y-1"
-                      >
-                        <div className="px-2 py-1 flex items-center justify-between text-[10px] font-mono text-slate-500 border-b hairline-border">
-                          <span>
-                            {productSearch.trim()
-                              ? `Kết quả tìm kiếm cho "${productSearch.trim()}"`
-                              : 'Sản phẩm nổi bật trong kho (Chọn 1 chạm)'}
-                          </span>
-                          <span className="tabular-nums">{displayedProducts.length} SP</span>
-                        </div>
-
-                        {searchingProducts && displayedProducts.length === 0 ? (
-                          <div className="py-6 flex items-center justify-center gap-2 text-xs font-mono text-slate-500">
-                            <Loader2 className="w-4 h-4 animate-spin text-signal-cyan" />
-                            <span>Đang tìm kiếm sản phẩm...</span>
-                          </div>
-                        ) : displayedProducts.length === 0 ? (
-                          <div className="py-6 text-center text-xs font-mono text-slate-500">
-                            Không tìm thấy sản phẩm phù hợp với từ khóa.
-                          </div>
-                        ) : (
-                          displayedProducts.map((prod) => {
-                            const hasDiscount =
-                              prod.discountPrice && prod.discountPrice > 0 && prod.discountPrice < prod.price;
-                            const finalPrice = hasDiscount ? prod.discountPrice! : prod.price;
-
-                            return (
-                              <button
-                                key={prod._id}
-                                type="button"
-                                onClick={() => handleSelectProduct(prod)}
-                                className="w-full text-left p-2 rounded-lg hover:bg-surface-elevated flex items-center gap-3 transition-colors group cursor-pointer"
-                              >
-                                <div className="relative w-10 h-10 rounded-lg overflow-hidden hairline-border bg-surface-subtle flex-shrink-0 flex items-center justify-center">
-                                  {prod.images?.[0] ? (
-                                    <Image
-                                      src={prod.images[0]}
-                                      alt={prod.name}
-                                      fill
-                                      className="object-cover"
-                                      unoptimized
-                                    />
-                                  ) : (
-                                    <Package className="w-4 h-4 m-auto text-slate-400" />
-                                  )}
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                  <p className="text-xs font-bold text-slate-900 dark:text-white truncate group-hover:text-signal-cyan">
-                                    {prod.name}
-                                  </p>
-                                  <p className="text-[10px] font-mono tabular-nums text-slate-600 dark:text-slate-400 truncate">
-                                    {prod.brand} • {prod.category} •{' '}
-                                    <span className="font-bold text-emerald-600 dark:text-signal-emerald">
-                                      {finalPrice.toLocaleString('vi-VN')}₫
-                                    </span>
-                                    {hasDiscount && (
-                                      <span className="ml-1.5 line-through opacity-60">
-                                        {prod.price.toLocaleString('vi-VN')}₫
-                                      </span>
-                                    )}
-                                  </p>
-                                </div>
-                              </button>
-                            );
-                          })
+                    <div
+                      ref={pickerContainerRef}
+                      className="relative"
+                      onBlur={(e) => {
+                        if (!pickerContainerRef.current?.contains(e.relatedTarget as Node | null)) {
+                          setShowProductDropdown(false);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && showProductDropdown) {
+                          e.stopPropagation();
+                          setShowProductDropdown(false);
+                        }
+                      }}
+                    >
+                      <div className="relative">
+                        <input
+                          id={productSearchId}
+                          type="text"
+                          placeholder="Bấm để chọn sản phẩm gợi ý hoặc gõ tên cần tìm..."
+                          value={productSearch}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setProductSearch(val);
+                            if (!val.trim()) {
+                              setProductResults([]);
+                              setSearchingProducts(false);
+                            } else {
+                              setSearchingProducts(true);
+                            }
+                            setShowProductDropdown(true);
+                          }}
+                          onFocus={() => setShowProductDropdown(true)}
+                          className="w-full min-h-[44px] pl-10 pr-10 py-2.5 text-sm font-sans rounded-lg bg-surface-card border hairline-border text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-zinc-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
+                        />
+                        <Search
+                          className="w-4 h-4 text-slate-500 dark:text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                          aria-hidden="true"
+                        />
+                        {searchingProducts && (
+                          <Loader2
+                            className="w-4 h-4 text-sky-700 dark:text-sky-400 animate-spin absolute right-3 top-1/2 -translate-y-1/2"
+                            aria-hidden="true"
+                          />
                         )}
                       </div>
+
+                      {/* Dropdown Suggestions */}
+                      {showProductDropdown && (
+                        <div
+                          onMouseDown={(e) => e.preventDefault()}
+                          className="absolute top-full left-0 right-0 mt-1 z-30 bg-surface-card border hairline-border rounded-xl shadow-2xl max-h-60 overflow-y-auto p-1.5 space-y-1"
+                        >
+                          <div className="px-2.5 py-1.5 flex items-center justify-between text-xs font-sans text-slate-600 dark:text-zinc-400 border-b hairline-border">
+                            <span>
+                              {productSearch.trim()
+                                ? `Kết quả tìm kiếm cho "${productSearch.trim()}"`
+                                : 'Sản phẩm nổi bật trong kho'}
+                            </span>
+                            <span className="font-mono tabular-nums font-semibold">
+                              {displayedProducts.length} SP
+                            </span>
+                          </div>
+
+                          {searchingProducts && displayedProducts.length === 0 ? (
+                            <div className="py-6 flex items-center justify-center gap-2 text-sm font-sans text-slate-600 dark:text-zinc-400">
+                              <Loader2
+                                className="w-4 h-4 animate-spin text-sky-700 dark:text-sky-400"
+                                aria-hidden="true"
+                              />
+                              <span>Đang tìm kiếm sản phẩm...</span>
+                            </div>
+                          ) : displayedProducts.length === 0 ? (
+                            <div className="py-6 text-center text-sm font-sans text-slate-600 dark:text-zinc-400">
+                              Không tìm thấy sản phẩm phù hợp với từ khóa.
+                            </div>
+                          ) : (
+                            displayedProducts.map((prod) => {
+                              const hasDiscount =
+                                prod.discountPrice &&
+                                prod.discountPrice > 0 &&
+                                prod.discountPrice < prod.price;
+                              const finalPrice = hasDiscount ? prod.discountPrice! : prod.price;
+
+                                return (
+                                  <button
+                                    key={prod._id}
+                                    type="button"
+                                    onClick={() => handleSelectProduct(prod)}
+                                    className="w-full min-h-[44px] text-left p-2 rounded-lg hover:bg-surface-elevated focus-visible:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 flex items-center gap-3 transition-colors group cursor-pointer"
+                                  >
+                                    <div className="relative w-10 h-10 rounded-lg overflow-hidden hairline-border bg-surface-subtle flex-shrink-0 flex items-center justify-center">
+                                      {resolveSafeImageSrc(prod.images?.[0]) ? (
+                                        <SafeImage
+                                          src={resolveSafeImageSrc(prod.images?.[0])}
+                                          fallbackSrc={DEFAULT_PRODUCT_IMAGE}
+                                          alt={prod.name}
+                                          fill
+                                          sizes="40px"
+                                          className="object-cover"
+                                        />
+                                      ) : (
+                                        <Package className="w-4 h-4 m-auto text-slate-500" aria-hidden="true" />
+                                      )}
+                                    </div>
+                                  <div className="flex-1 min-w-0">
+                                    <p className="text-sm font-semibold text-slate-900 dark:text-white truncate group-hover:text-sky-700 dark:group-hover:text-sky-400">
+                                      {prod.name}
+                                    </p>
+                                    <p className="text-xs text-slate-600 dark:text-zinc-400 truncate">
+                                      {prod.brand} • {getCategoryLabel(prod.category)} •{' '}
+                                      <span className="font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
+                                        {finalPrice.toLocaleString('vi-VN')}₫
+                                      </span>
+                                      {hasDiscount && (
+                                        <span className="ml-1.5 font-mono tabular-nums line-through opacity-65">
+                                          {prod.price.toLocaleString('vi-VN')}₫
+                                        </span>
+                                      )}
+                                    </p>
+                                  </div>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {selectedProductInfo && (
+                      <div className="flex items-center gap-2 p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-400 text-xs font-sans">
+                        <CheckCircle2 className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+                        <span className="truncate">
+                          Đã liên kết sản phẩm:{' '}
+                          <strong>{selectedProductInfo.name}</strong>
+                        </span>
+                      </div>
                     )}
                   </div>
 
-                  {selectedProductInfo && (
-                    <div className="flex items-center gap-2 p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-signal-emerald text-xs font-mono">
-                      <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
-                      <span className="truncate">
-                        Đã đồng bộ tự động thông số, ảnh, màu theme & đường dẫn từ:{' '}
-                        <strong>{selectedProductInfo.name}</strong>
-                      </span>
-                    </div>
-                  )}
-                </div>
+                  {/* 2. THEME GRADIENT SELECTION (7 PRESETS) */}
+                  <div className="space-y-2.5">
+                    <span className="block text-sm font-sans font-bold text-slate-800 dark:text-zinc-200">
+                      Màu nền &amp; ánh sáng (7 mẫu có sẵn)
+                    </span>
 
-                {/* =================================================================
-                 * 2. THEME GRADIENT SELECTION (7 PRESETS)
-                 * ================================================================= */}
-                <div className="space-y-2">
-                  <label className="block text-xs font-mono font-bold uppercase text-slate-800 dark:text-slate-200">
-                    Màu Sắc & Ánh Sáng Nền Studio (7 Preset chuẩn ROG & Cyber)
-                  </label>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
+                      {BANNER_THEME_KEYS.map((key) => {
+                        const t = BANNER_THEMES[key];
+                        const isSelected = theme === key;
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
-                    {BANNER_THEME_KEYS.map((key) => {
-                      const t = BANNER_THEMES[key];
-                      const isSelected = theme === key;
-
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => setTheme(key)}
-                          className={`p-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1.5 cursor-pointer ${
-                            isSelected
-                              ? 'border-signal-cyan bg-signal-cyan/10 ring-2 ring-signal-cyan/30 shadow-md scale-[1.02]'
-                              : 'border-slate-300 dark:border-white/10 hover:border-slate-400 dark:hover:border-white/20 bg-surface-subtle/30'
-                          }`}
-                        >
-                          <div
-                            className={`w-7 h-7 rounded-full bg-gradient-to-tr ${t.previewClass} border border-white/20 shadow-inner flex items-center justify-center text-white`}
-                          >
-                            {isSelected && <Check className="w-3.5 h-3.5" />}
-                          </div>
-                          <span className="text-[10px] font-mono font-bold truncate max-w-full text-slate-800 dark:text-slate-200">
-                            {t.label}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* =================================================================
-                 * 3. IMAGE UPLOAD & URL
-                 * ================================================================= */}
-                <div className="space-y-2">
-                  <SingleImageUpload
-                    label="Hình Ảnh Sản Phẩm / Banner (Slide Image)"
-                    required
-                    value={image}
-                    onChange={(url) => {
-                      setModalError(null);
-                      setImage(url);
-                    }}
-                    onUploadingChange={(uploading) => setImageUploading(uploading)}
-                    helperText="Hỗ trợ ảnh sản phẩm nền trắng/đơn sắc (tự động tách nền), dán ảnh Ctrl+V hoặc ảnh banner 21:9"
-                  />
-
-                  {selectedProductInfo?.images && selectedProductInfo.images.length > 0 && (
-                    <div className="pt-1">
-                      <p className="text-[10px] font-mono text-slate-600 dark:text-slate-400 mb-1">
-                        Hoặc chọn nhanh từ bộ sưu tập ảnh của sản phẩm ({selectedProductInfo.images.length} ảnh):
-                      </p>
-                      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                        {selectedProductInfo.images.map((imgUrl, i) => (
+                        return (
                           <button
-                            key={i}
+                            key={key}
                             type="button"
-                            onClick={() => {
-                              setModalError(null);
-                              setImage(imgUrl);
-                            }}
-                            className={`relative w-12 h-12 rounded-lg overflow-hidden border flex-shrink-0 transition-all ${
-                              image === imgUrl
-                                ? 'border-signal-cyan ring-2 ring-signal-cyan/30'
-                                : 'border-slate-300 dark:border-white/10 opacity-70 hover:opacity-100'
+                            onClick={() => setTheme(key)}
+                            className={`min-h-[64px] p-2 rounded-lg border text-center transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 ${
+                              isSelected
+                                ? 'border-sky-600 dark:border-sky-400 bg-sky-500/10 ring-2 ring-sky-500/30 shadow-sm'
+                                : 'hairline-border hover:border-slate-400 dark:hover:border-white/25 bg-surface-subtle/30'
                             }`}
                           >
-                            <Image src={imgUrl} alt={`Product ${i}`} fill className="object-cover" unoptimized />
+                            <div
+                              className={`w-7 h-7 rounded-full bg-gradient-to-tr ${t.previewClass} border border-white/20 shadow-inner flex items-center justify-center text-white`}
+                            >
+                              {isSelected && <Check className="w-3.5 h-3.5" aria-hidden="true" />}
+                            </div>
+                            <span className="text-xs font-sans font-semibold truncate max-w-full text-slate-800 dark:text-zinc-200">
+                              {t.label}
+                            </span>
                           </button>
-                        ))}
-                      </div>
+                        );
+                      })}
                     </div>
-                  )}
-                </div>
-
-                {/* =================================================================
-                 * 3.1 UNIFIED BACKGROUND HARMONY & DISPLAY MODE (3 PRESET CARDS)
-                 * ================================================================= */}
-                <div className="space-y-2.5 p-4 rounded-xl bg-surface-elevated/40 hairline-border surface-bevel">
-                  <div className="flex items-center justify-between flex-wrap gap-1">
-                    <label className="block text-xs font-mono font-bold uppercase text-slate-800 dark:text-slate-200">
-                      Chế Độ Tương Thích & Hòa Trộn Background (Background Harmony)
-                    </label>
-                    <span className="text-[10px] font-mono text-cyan-600 dark:text-signal-cyan font-semibold">
-                      Khắc phục triệt để khung ảnh chữ nhật tách biệt với nền tối
-                    </span>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-1">
-                    {/* Option 1: Studio Smart Cutout & Glow */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setImageFit('contain');
-                        setRemoveWhiteBg(true);
-                      }}
-                      className={`p-3 rounded-xl border text-left transition-all flex flex-col justify-between gap-2 cursor-pointer ${
-                        imageFit === 'contain' && removeWhiteBg
-                          ? 'border-signal-cyan bg-signal-cyan/10 ring-2 ring-signal-cyan/30 shadow-sm'
-                          : 'border-slate-300 dark:border-white/10 hover:border-slate-400 dark:hover:border-white/20 bg-surface-subtle/20'
-                      }`}
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                            <Sparkles className="w-3.5 h-3.5 text-signal-cyan flex-shrink-0" />
-                            <span>Tách Nền & Hòa Trộn Studio</span>
-                          </span>
-                          <span className="text-[9px] px-1.5 py-0.5 rounded font-mono bg-signal-cyan/20 text-cyan-700 dark:text-cyan-300 font-semibold">
-                            Tối ưu nhất
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-                          Tự động khử khung nền trắng/đơn sắc quanh sản phẩm, tạo quầng sáng studio đồng bộ màu theme và đổ bóng 3D sắc nét.
-                        </p>
-                      </div>
-                    </button>
-
-                    {/* Option 2: Soft Vignette Showcase */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setImageFit('contain');
-                        setRemoveWhiteBg(false);
-                      }}
-                      className={`p-3 rounded-xl border text-left transition-all flex flex-col justify-between gap-2 cursor-pointer ${
-                        imageFit === 'contain' && !removeWhiteBg
-                          ? 'border-signal-cyan bg-signal-cyan/10 ring-2 ring-signal-cyan/30 shadow-sm'
-                          : 'border-slate-300 dark:border-white/10 hover:border-slate-400 dark:hover:border-white/20 bg-surface-subtle/20'
-                      }`}
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                            <Layers className="w-3.5 h-3.5 text-purple-400 flex-shrink-0" />
-                            <span>Khung Nổi Làm Mềm Viền</span>
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-                          Hiển thị ở 2/3 bên phải kèm hiệu ứng feather làm mờ dịu 4 cạnh ảnh, giúp ảnh chụp góc máy hòa vào nền tối tự nhiên.
-                        </p>
-                      </div>
-                    </button>
-
-                    {/* Option 3: Full-bleed Cover */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setImageFit('cover');
-                        setRemoveWhiteBg(false);
-                      }}
-                      className={`p-3 rounded-xl border text-left transition-all flex flex-col justify-between gap-2 cursor-pointer ${
-                        imageFit === 'cover'
-                          ? 'border-signal-cyan bg-signal-cyan/10 ring-2 ring-signal-cyan/30 shadow-sm'
-                          : 'border-slate-300 dark:border-white/10 hover:border-slate-400 dark:hover:border-white/20 bg-surface-subtle/20'
-                      }`}
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                            <Maximize2 className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-                            <span>Tràn Viền Toàn Khung (Cover)</span>
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-                          Phủ kín 100% khung hình 21:9 kèm lớp phủ gradient bảo vệ chữ. Phù hợp cho ảnh nghệ thuật hoặc banner thiết kế sẵn.
-                        </p>
-                      </div>
-                    </button>
-                  </div>
-
-                  {/* Diagnostic Status Bar (Replaces redundant toggle switch) */}
-                  <div className="pt-2.5 mt-2 border-t hairline-border flex items-center justify-between flex-wrap gap-2 text-[11px] font-mono">
-                    <span className="text-slate-600 dark:text-slate-400">
-                      Chẩn đoán xử lý quang học hiện tại:
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-signal-emerald border border-emerald-500/20 font-semibold">
-                      {!validPreviewImage
-                        ? 'Đang chờ chọn ảnh sản phẩm...'
-                        : imageFit === 'cover'
-                        ? 'Phủ tràn khung 21:9 (Full-bleed Cover)'
-                        : previewBlendMode === 'cutout'
-                        ? '✨ Đã tách nền Studio trong suốt (Alpha Cutout)'
-                        : previewBlendMode === 'softbox'
-                        ? '🪄 Làm mềm viền elip chống chói nền sáng (Softbox Mask)'
-                        : '🎨 Hòa trộn viền cảnh tự nhiên (Scenic Vignette)'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* =================================================================
-                 * 4. MAIN TEXT FIELDS
-                 * ================================================================= */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
-                      Tiêu Đề Chính (Title) <span className="text-rose-600">*</span>
-                    </label>
-                    <input
-                      type="text"
+                  {/* 3. IMAGE UPLOAD & URL */}
+                  <div className="space-y-2">
+                    <SingleImageUpload
+                      label="Hình ảnh sản phẩm / Banner"
                       required
-                      value={title}
-                      onChange={(e) => {
+                      value={image}
+                      onChange={(url) => {
                         setModalError(null);
-                        setTitle(e.target.value);
+                        setImage(url);
                       }}
-                      placeholder="VD: ASUS ROG Swift OLED PG27AQDM"
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-surface-subtle/40 dark:bg-surface-elevated border hairline-border text-slate-900 dark:text-white font-bold placeholder:text-slate-500 focus:outline-none focus:border-signal-cyan"
+                      onUploadingChange={(uploading) => setImageUploading(uploading)}
+                      helperText="Hỗ trợ ảnh sản phẩm nền trắng để tự động tách nền, dán ảnh Ctrl+V hoặc ảnh banner 21:9"
                     />
-                  </div>
 
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
-                      Huy Hiệu Phía Trên (Badge)
-                    </label>
-                    <input
-                      type="text"
-                      value={badge}
-                      onChange={(e) => setBadge(e.target.value)}
-                      placeholder="VD: CÔNG NGHỆ RAPID TRIGGER MỚI NHẤT"
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-surface-subtle/40 dark:bg-surface-elevated border hairline-border text-slate-900 dark:text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-signal-cyan uppercase"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
-                      Thẻ Tag Góc (Tag)
-                    </label>
-                    <input
-                      type="text"
-                      value={tag}
-                      onChange={(e) => setTag(e.target.value)}
-                      placeholder="VD: Chính Hãng ROG hoặc Trending #1"
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-surface-subtle/40 dark:bg-surface-elevated border hairline-border text-slate-900 dark:text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-signal-cyan"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
-                      Phụ Đề / Thông Số Kỹ Thuật Chính (Subtitle)
-                    </label>
-                    <input
-                      type="text"
-                      value={subtitle}
-                      onChange={(e) => setSubtitle(e.target.value)}
-                      placeholder="VD: Tần số quét 240Hz • Phản hồi 0.03ms • Tản nhiệt buồng hơi Custom"
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-surface-subtle/40 dark:bg-surface-elevated border hairline-border text-slate-900 dark:text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-signal-cyan"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
-                      Mô Tả Chi Tiết (Description)
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={desc}
-                      onChange={(e) => setDesc(e.target.value)}
-                      placeholder="Đột phá hiển thị với màu đen vô cực và tốc độ phản hồi cực hạn cho game thủ đỉnh cao..."
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-surface-subtle/40 dark:bg-surface-elevated border hairline-border text-slate-900 dark:text-white placeholder:text-slate-500 focus:outline-none focus:border-signal-cyan resize-none"
-                    />
-                  </div>
-                </div>
-
-                {/* =================================================================
-                 * 5. CALL TO ACTION (CTA) BUTTONS WITH AUTO-NORMALIZATION & CHIPS
-                 * ================================================================= */}
-                <div className="p-4 rounded-xl bg-surface-elevated/40 hairline-border surface-bevel space-y-4">
-                  <div className="flex items-center justify-between flex-wrap gap-1">
-                    <h4 className="text-xs font-mono font-bold uppercase text-slate-800 dark:text-slate-200">
-                      Cấu Hình Nút Bấm Call To Action (CTA)
-                    </h4>
-                    <span className="text-[10px] font-mono text-slate-500">
-                      Tự động chuẩn hóa dấu &quot;/&quot; cho đường dẫn nội bộ
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                        Tên Nút Chính (Primary CTA Text)
-                      </label>
-                      <input
-                        type="text"
-                        value={cta}
-                        onChange={(e) => setCta(e.target.value)}
-                        placeholder="Khám Phá Ngay"
-                        className="w-full px-3 py-1.5 text-xs rounded-lg bg-surface-card border hairline-border text-slate-900 dark:text-white font-mono"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                        Đường Dẫn Nút Chính (Primary Link)
-                      </label>
-                      <input
-                        type="text"
-                        value={link}
-                        onChange={(e) => setLink(e.target.value)}
-                        onBlur={() => setLink(normalizeCtaLink(link))}
-                        placeholder="/products/ten-san-pham"
-                        className="w-full px-3 py-1.5 text-xs rounded-lg bg-surface-card border hairline-border text-slate-900 dark:text-white font-mono"
-                      />
-                      <div className="flex items-center gap-1 flex-wrap pt-1">
-                        {QUICK_LINK_PRESETS.map((preset) => (
-                          <button
-                            key={preset.path}
-                            type="button"
-                            onClick={() => setLink(preset.path)}
-                            className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors border ${
-                              link === preset.path
-                                ? 'bg-signal-cyan/15 text-cyan-700 dark:text-signal-cyan border-signal-cyan/40 font-bold'
-                                : 'bg-surface-card text-slate-600 dark:text-slate-400 hairline-border hover:text-slate-900 dark:hover:text-white'
-                            }`}
-                          >
-                            {preset.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="pt-2 border-t hairline-border space-y-3">
-                    <div className="flex items-center justify-between flex-wrap gap-1">
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={showSecondaryBtn}
-                          onChange={(e) => setShowSecondaryBtn(e.target.checked)}
-                          className="rounded border-slate-300 text-signal-cyan focus:ring-signal-cyan"
-                        />
-                        <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                          Hiển thị nút phụ (Secondary Button)
-                        </span>
-                      </label>
-                      <span className="text-[10px] font-mono text-slate-500">
-                        Thường dùng để dẫn tới danh mục hoặc xem tất cả SP
-                      </span>
-                    </div>
-
-                    {showSecondaryBtn && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-6">
-                        <div className="space-y-1">
-                          <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                            Tên Nút Phụ
-                          </label>
-                          <input
-                            type="text"
-                            value={secondaryCta}
-                            onChange={(e) => setSecondaryCta(e.target.value)}
-                            placeholder="Xem tất cả sản phẩm"
-                            className="w-full px-3 py-1.5 text-xs rounded-lg bg-surface-card border hairline-border text-slate-900 dark:text-white font-mono"
-                          />
-                        </div>
-
-                        <div className="space-y-1">
-                          <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                            Đường Dẫn Nút Phụ
-                          </label>
-                          <input
-                            type="text"
-                            value={secondaryLink}
-                            onChange={(e) => setSecondaryLink(e.target.value)}
-                            onBlur={() => setSecondaryLink(normalizeCtaLink(secondaryLink))}
-                            placeholder="/products"
-                            className="w-full px-3 py-1.5 text-xs rounded-lg bg-surface-card border hairline-border text-slate-900 dark:text-white font-mono"
-                          />
-                          <div className="flex items-center gap-1 flex-wrap pt-1">
-                            {QUICK_LINK_PRESETS.map((preset) => (
+                    {selectedProductInfo?.images && selectedProductInfo.images.length > 0 && (
+                      <div className="pt-1">
+                        <p className="text-xs font-sans text-slate-600 dark:text-zinc-400 mb-1.5">
+                          Hoặc chọn nhanh từ bộ sưu tập ảnh của sản phẩm (
+                          <span className="font-mono tabular-nums">
+                            {selectedProductInfo.images.length}
+                          </span>{' '}
+                          ảnh):
+                        </p>
+                        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                          {selectedProductInfo.images.map((imgUrl, i) => {
+                            const safeImgUrl = resolveSafeImageSrc(imgUrl);
+                            if (!safeImgUrl) return null;
+                            return (
                               <button
-                                key={preset.path}
+                                key={i}
                                 type="button"
-                                onClick={() => setSecondaryLink(preset.path)}
-                                className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors border ${
-                                  secondaryLink === preset.path
-                                    ? 'bg-signal-cyan/15 text-cyan-700 dark:text-signal-cyan border-signal-cyan/40 font-bold'
-                                    : 'bg-surface-card text-slate-600 dark:text-slate-400 hairline-border hover:text-slate-900 dark:hover:text-white'
+                                onClick={() => {
+                                  setModalError(null);
+                                  setImage(safeImgUrl);
+                                }}
+                                aria-label={`Chọn ảnh sản phẩm ${i + 1}`}
+                                className={`relative w-12 h-12 rounded-lg overflow-hidden border flex-shrink-0 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 ${
+                                  normalizeImageSrc(image) === safeImgUrl
+                                    ? 'border-sky-600 dark:border-sky-400 ring-2 ring-sky-500/30'
+                                    : 'hairline-border opacity-75 hover:opacity-100'
                                 }`}
                               >
-                                {preset.label}
+                                <SafeImage
+                                  src={safeImgUrl}
+                                  fallbackSrc={DEFAULT_PRODUCT_IMAGE}
+                                  alt={`Ảnh sản phẩm ${i + 1}`}
+                                  fill
+                                  sizes="48px"
+                                  className="object-cover"
+                                />
                               </button>
-                            ))}
-                          </div>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
                   </div>
-                </div>
 
-                {/* =================================================================
-                 * 6. DISPLAY OPTIONS & CHECKBOXES
-                 * ================================================================= */}
-                <div className="p-3.5 rounded-xl bg-surface-elevated/30 hairline-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={makePrimary}
-                      disabled={isEditingFirstBanner}
-                      onChange={(e) => setMakePrimary(e.target.checked)}
-                      className="rounded border-slate-300 text-amber-500 focus:ring-amber-500 disabled:opacity-60"
-                    />
-                    <div>
-                      <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1">
-                        <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                        <span>
-                          {isEditingFirstBanner
-                            ? 'Đang là Slide đầu tiên (#1 Primary Hero)'
-                            : 'Đưa lên làm Slide đầu tiên (#1 Primary Hero)'}
-                        </span>
+                  {/* 3.1 BACKGROUND HARMONY & DISPLAY MODE */}
+                  <div className="space-y-3 p-4 rounded-xl bg-surface-elevated/40 hairline-border surface-bevel">
+                    <div className="flex items-center justify-between flex-wrap gap-1">
+                      <span className="block text-sm font-sans font-bold text-slate-800 dark:text-zinc-200">
+                        Chế độ hiển thị &amp; hòa nền ảnh
                       </span>
-                      <span className="text-[10px] font-mono text-slate-500 block">
-                        {isEditingFirstBanner
-                          ? 'Slide này hiện đang đứng ở vị trí số 1 trên trang chủ'
-                          : 'Sản phẩm mới ra mắt sẽ đứng ngay vị trí đầu tiên của Slideshow'}
+                      <span className="text-xs font-sans text-sky-700 dark:text-sky-400 font-medium">
+                        Giúp ảnh sản phẩm hòa tự nhiên vào nền tối của banner.
                       </span>
                     </div>
-                  </label>
 
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={isActive}
-                      onChange={(e) => setIsActive(e.target.checked)}
-                      className="rounded border-slate-300 text-emerald-500 focus:ring-emerald-500"
-                    />
-                    <span className="text-xs font-bold text-slate-900 dark:text-white">
-                      Kích hoạt hiển thị ngay
-                    </span>
-                  </label>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                      {/* Option 1: Studio Smart Cutout & Glow */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImageFit('contain');
+                          setRemoveWhiteBg(true);
+                        }}
+                        className={`min-h-[84px] p-3 rounded-lg border text-left transition-all flex flex-col justify-between gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 ${
+                          imageFit === 'contain' && removeWhiteBg
+                            ? 'border-sky-600 dark:border-sky-400 bg-sky-500/10 ring-2 ring-sky-500/30 shadow-sm'
+                            : 'hairline-border hover:border-slate-400 dark:hover:border-white/25 bg-surface-subtle/20'
+                        }`}
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                            <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                              <Layers className="w-4 h-4 text-sky-700 dark:text-sky-400 flex-shrink-0" aria-hidden="true" />
+                              <span>Tách nền tự động</span>
+                            </span>
+                            <span className="text-[11px] px-1.5 py-0.5 rounded font-sans bg-sky-500/15 text-sky-700 dark:text-sky-300 font-semibold">
+                              Khuyên dùng
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed">
+                            Tự động khử nền trắng quanh sản phẩm, tạo ánh sáng đồng bộ màu nền và đổ bóng tự nhiên.
+                          </p>
+                        </div>
+                      </button>
+
+                      {/* Option 2: Soft Vignette Showcase */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImageFit('contain');
+                          setRemoveWhiteBg(false);
+                        }}
+                        className={`min-h-[84px] p-3 rounded-lg border text-left transition-all flex flex-col justify-between gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 ${
+                          imageFit === 'contain' && !removeWhiteBg
+                            ? 'border-sky-600 dark:border-sky-400 bg-sky-500/10 ring-2 ring-sky-500/30 shadow-sm'
+                            : 'hairline-border hover:border-slate-400 dark:hover:border-white/25 bg-surface-subtle/20'
+                        }`}
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                              <Layers className="w-4 h-4 text-purple-600 dark:text-purple-400 flex-shrink-0" aria-hidden="true" />
+                              <span>Làm mềm viền ảnh</span>
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed">
+                            Hiển thị ở 2/3 bên phải kèm làm mờ dịu 4 cạnh ảnh để hòa vào nền tối tự nhiên.
+                          </p>
+                        </div>
+                      </button>
+
+                      {/* Option 3: Full-bleed Cover */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImageFit('cover');
+                          setRemoveWhiteBg(false);
+                        }}
+                        className={`min-h-[84px] p-3 rounded-lg border text-left transition-all flex flex-col justify-between gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 ${
+                          imageFit === 'cover'
+                            ? 'border-sky-600 dark:border-sky-400 bg-sky-500/10 ring-2 ring-sky-500/30 shadow-sm'
+                            : 'hairline-border hover:border-slate-400 dark:hover:border-white/25 bg-surface-subtle/20'
+                        }`}
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                              <Maximize2 className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0" aria-hidden="true" />
+                              <span>Phủ tràn toàn khung</span>
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed">
+                            Phủ kín khung hình 21:9 kèm lớp phủ tối bảo vệ chữ. Phù hợp cho ảnh banner thiết kế sẵn.
+                          </p>
+                        </div>
+                      </button>
+                    </div>
+
+                    {/* Processing Status Bar */}
+                    <div className="pt-2.5 mt-2 border-t hairline-border flex items-center justify-between flex-wrap gap-2 text-xs font-sans">
+                      <span className="text-slate-600 dark:text-zinc-400 font-medium">
+                        Trạng thái xử lý ảnh:
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 font-semibold">
+                        {!validPreviewImage
+                          ? 'Đang chờ chọn ảnh sản phẩm...'
+                          : imageFit === 'cover'
+                          ? 'Phủ tràn khung 21:9'
+                          : previewBlendMode === 'cutout'
+                          ? 'Đã tách nền trong suốt'
+                          : previewBlendMode === 'softbox'
+                          ? 'Làm mềm viền chống chói'
+                          : 'Hòa trộn viền tự nhiên'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* 4. MAIN TEXT FIELDS */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5 sm:col-span-2">
+                      <label
+                        htmlFor={titleId}
+                        className="block text-sm font-semibold text-slate-800 dark:text-zinc-200"
+                      >
+                        Tiêu đề chính <span className="text-rose-600 dark:text-rose-400">*</span>
+                      </label>
+                      <input
+                        id={titleId}
+                        type="text"
+                        required
+                        value={title}
+                        onChange={(e) => {
+                          setModalError(null);
+                          setTitle(e.target.value);
+                        }}
+                        placeholder="VD: ASUS ROG Swift OLED PG27AQDM"
+                        className="w-full min-h-[40px] px-3.5 py-2 text-sm font-sans rounded-lg bg-surface-elevated/60 dark:bg-surface-elevated border hairline-border text-slate-900 dark:text-white font-semibold placeholder:text-slate-500 dark:placeholder:text-zinc-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor={badgeId}
+                        className="block text-sm font-semibold text-slate-800 dark:text-zinc-200"
+                      >
+                        Nhãn nổi bật phía trên
+                      </label>
+                      <input
+                        id={badgeId}
+                        type="text"
+                        value={badge}
+                        onChange={(e) => setBadge(e.target.value)}
+                        placeholder="VD: CÔNG NGHỆ RAPID TRIGGER"
+                        className="w-full min-h-[40px] px-3.5 py-2 text-sm font-sans rounded-lg bg-surface-elevated/60 dark:bg-surface-elevated border hairline-border text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-zinc-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 uppercase"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor={tagId}
+                        className="block text-sm font-semibold text-slate-800 dark:text-zinc-200"
+                      >
+                        Thẻ phụ
+                      </label>
+                      <input
+                        id={tagId}
+                        type="text"
+                        value={tag}
+                        onChange={(e) => setTag(e.target.value)}
+                        placeholder="VD: Chính hãng ROG hoặc Nổi bật"
+                        className="w-full min-h-[40px] px-3.5 py-2 text-sm font-sans rounded-lg bg-surface-elevated/60 dark:bg-surface-elevated border hairline-border text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-zinc-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5 sm:col-span-2">
+                      <label
+                        htmlFor={subtitleId}
+                        className="block text-sm font-semibold text-slate-800 dark:text-zinc-200"
+                      >
+                        Phụ đề / Thông số kỹ thuật chính
+                      </label>
+                      <input
+                        id={subtitleId}
+                        type="text"
+                        value={subtitle}
+                        onChange={(e) => setSubtitle(e.target.value)}
+                        placeholder="VD: Tần số quét 240Hz • Phản hồi 0.03ms • Tấm nền OLED"
+                        className="w-full min-h-[40px] px-3.5 py-2 text-sm font-sans rounded-lg bg-surface-elevated/60 dark:bg-surface-elevated border hairline-border text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-zinc-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5 sm:col-span-2">
+                      <label
+                        htmlFor={descId}
+                        className="block text-sm font-semibold text-slate-800 dark:text-zinc-200"
+                      >
+                        Mô tả chi tiết
+                      </label>
+                      <textarea
+                        id={descId}
+                        rows={2}
+                        value={desc}
+                        onChange={(e) => setDesc(e.target.value)}
+                        placeholder="Mô tả ngắn gọn điểm nhấn sản phẩm hoặc chương trình ưu đãi..."
+                        className="w-full px-3.5 py-2 text-sm font-sans rounded-lg bg-surface-elevated/60 dark:bg-surface-elevated border hairline-border text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-zinc-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 resize-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 5. CALL TO ACTION BUTTONS */}
+                  <div className="p-4 rounded-xl bg-surface-elevated/40 hairline-border surface-bevel space-y-4">
+                    <div className="flex items-center justify-between flex-wrap gap-1">
+                      <h3 className="text-sm font-sans font-bold text-slate-800 dark:text-zinc-200">
+                        Cấu hình nút hành động
+                      </h3>
+                      <span className="text-xs font-sans text-slate-600 dark:text-zinc-400">
+                        Tự động chuẩn hóa dấu &quot;/&quot; cho đường dẫn nội bộ
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor={ctaId}
+                          className="block text-xs font-semibold text-slate-700 dark:text-zinc-300"
+                        >
+                          Chữ trên nút chính
+                        </label>
+                        <input
+                          id={ctaId}
+                          type="text"
+                          value={cta}
+                          onChange={(e) => setCta(e.target.value)}
+                          placeholder="Khám phá ngay"
+                          className="w-full min-h-[40px] px-3 py-2 text-sm font-sans rounded-lg bg-surface-card border hairline-border text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor={linkId}
+                          className="block text-xs font-semibold text-slate-700 dark:text-zinc-300"
+                        >
+                          Đường dẫn nút chính
+                        </label>
+                        <input
+                          id={linkId}
+                          type="text"
+                          value={link}
+                          onChange={(e) => setLink(e.target.value)}
+                          onBlur={() => setLink(normalizeCtaLink(link))}
+                          placeholder="/products/ten-san-pham"
+                          className="w-full min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg bg-surface-card border hairline-border text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
+                        />
+                        <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                          {QUICK_LINK_PRESETS.map((preset) => (
+                            <button
+                              key={preset.path}
+                              type="button"
+                              onClick={() => setLink(preset.path)}
+                              className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-sans transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 ${
+                                link === preset.path
+                                  ? 'bg-sky-500/15 text-sky-700 dark:text-sky-400 border-sky-600/40 dark:border-sky-400/40 font-semibold'
+                                  : 'bg-surface-card text-slate-700 dark:text-zinc-300 hairline-border hover:text-slate-900 dark:hover:text-white'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="pt-3 border-t hairline-border space-y-3">
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <label
+                          htmlFor={showSecondaryId}
+                          className="min-h-[40px] flex items-center gap-2.5 cursor-pointer"
+                        >
+                          <input
+                            id={showSecondaryId}
+                            type="checkbox"
+                            checked={showSecondaryBtn}
+                            onChange={(e) => setShowSecondaryBtn(e.target.checked)}
+                            className="w-4 h-4 rounded border-slate-300 dark:border-zinc-600 text-sky-700 dark:text-sky-400 accent-sky-700 dark:accent-sky-400 focus:ring-sky-600 dark:focus:ring-sky-400"
+                          />
+                          <span className="text-sm font-semibold text-slate-800 dark:text-zinc-200">
+                            Hiển thị nút phụ
+                          </span>
+                        </label>
+                        <span className="text-xs font-sans text-slate-600 dark:text-zinc-400">
+                          Thường dùng để dẫn tới danh mục hoặc xem tất cả sản phẩm
+                        </span>
+                      </div>
+
+                      {showSecondaryBtn && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:pl-6">
+                          <div className="space-y-1.5">
+                            <label
+                              htmlFor={secondaryCtaId}
+                              className="block text-xs font-semibold text-slate-700 dark:text-zinc-300"
+                            >
+                              Chữ trên nút phụ
+                            </label>
+                            <input
+                              id={secondaryCtaId}
+                              type="text"
+                              value={secondaryCta}
+                              onChange={(e) => setSecondaryCta(e.target.value)}
+                              placeholder="Xem tất cả sản phẩm"
+                              className="w-full min-h-[40px] px-3 py-2 text-sm font-sans rounded-lg bg-surface-card border hairline-border text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label
+                              htmlFor={secondaryLinkId}
+                              className="block text-xs font-semibold text-slate-700 dark:text-zinc-300"
+                            >
+                              Đường dẫn nút phụ
+                            </label>
+                            <input
+                              id={secondaryLinkId}
+                              type="text"
+                              value={secondaryLink}
+                              onChange={(e) => setSecondaryLink(e.target.value)}
+                              onBlur={() => setSecondaryLink(normalizeCtaLink(secondaryLink))}
+                              placeholder="/products"
+                              className="w-full min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg bg-surface-card border hairline-border text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
+                            />
+                            <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                              {QUICK_LINK_PRESETS.map((preset) => (
+                                <button
+                                  key={preset.path}
+                                  type="button"
+                                  onClick={() => setSecondaryLink(preset.path)}
+                                  className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-sans transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 ${
+                                    secondaryLink === preset.path
+                                      ? 'bg-sky-500/15 text-sky-700 dark:text-sky-400 border-sky-600/40 dark:border-sky-400/40 font-semibold'
+                                      : 'bg-surface-card text-slate-700 dark:text-zinc-300 hairline-border hover:text-slate-900 dark:hover:text-white'
+                                  }`}
+                                >
+                                  {preset.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 6. DISPLAY OPTIONS & CHECKBOXES */}
+                  <div className="p-4 rounded-xl bg-surface-elevated/30 hairline-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <label
+                      htmlFor={makePrimaryId}
+                      className="min-h-[40px] flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <input
+                        id={makePrimaryId}
+                        type="checkbox"
+                        checked={makePrimary}
+                        disabled={isEditingFirstBanner}
+                        onChange={(e) => setMakePrimary(e.target.checked)}
+                        className="w-4 h-4 rounded border-slate-300 dark:border-zinc-600 text-amber-600 dark:text-amber-400 accent-amber-600 dark:accent-amber-400 focus:ring-amber-500 disabled:opacity-60"
+                      />
+                      <div>
+                        <span className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                          <ArrowUp className="w-4 h-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                          <span>
+                            {isEditingFirstBanner
+                              ? 'Đang là slide đầu tiên (#1)'
+                              : 'Đưa lên làm slide đầu tiên (#1)'}
+                          </span>
+                        </span>
+                        <span className="text-xs font-sans text-slate-600 dark:text-zinc-400 block">
+                          {isEditingFirstBanner
+                            ? 'Slide này hiện đang đứng ở vị trí số 1 trên trang chủ'
+                            : 'Slide sẽ đứng ở vị trí đầu tiên của slideshow'}
+                        </span>
+                      </div>
+                    </label>
+
+                    <label
+                      htmlFor={isActiveId}
+                      className="min-h-[40px] flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <input
+                        id={isActiveId}
+                        type="checkbox"
+                        checked={isActive}
+                        onChange={(e) => setIsActive(e.target.checked)}
+                        className="w-4 h-4 rounded border-slate-300 dark:border-zinc-600 text-emerald-700 dark:text-emerald-400 accent-emerald-700 dark:accent-emerald-400 focus:ring-emerald-600"
+                      />
+                      <span className="text-sm font-semibold text-slate-900 dark:text-white">
+                        Kích hoạt hiển thị ngay
+                      </span>
+                    </label>
+                  </div>
                 </div>
               </div>
 
               {/* Pinned Modal Footer with Inline Error Feedback & Action Buttons */}
               <div className="px-4 sm:px-6 py-3.5 border-t hairline-border bg-surface-elevated/50 flex-shrink-0 space-y-2.5">
                 {modalError && (
-                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-700 dark:text-signal-rose text-xs font-semibold">
+                  <div
+                    role="alert"
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-700 dark:text-rose-400 text-sm font-medium"
+                  >
                     <div className="flex items-center gap-2">
-                      <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                      <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
                       <span>{modalError}</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => setModalError(null)}
-                      className="p-0.5 hover:opacity-75"
+                      aria-label="Đóng thông báo lỗi"
+                      className="w-10 h-10 inline-flex items-center justify-center rounded-lg hover:bg-rose-500/15 transition-colors flex-shrink-0"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="w-4 h-4" aria-hidden="true" />
                     </button>
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-[11px] font-mono text-slate-500 hidden sm:inline">
-                    Mẹo: Bấm phím <kbd className="px-1.5 py-0.5 rounded bg-surface-card border hairline-border text-[10px]">Esc</kbd> để đóng nhanh
+                <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
+                  <span className="text-xs font-sans text-slate-600 dark:text-zinc-400 hidden sm:inline">
+                    Mẹo: Bấm phím{' '}
+                    <kbd className="px-1.5 py-0.5 rounded bg-surface-card border hairline-border text-xs font-mono">
+                      Esc
+                    </kbd>{' '}
+                    để đóng nhanh
                   </span>
 
-                  <div className="flex items-center justify-end gap-3 ml-auto">
+                  <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5 sm:ml-auto w-full sm:w-auto">
                     <button
                       type="button"
                       disabled={modalLoading || imageUploading}
                       onClick={() => setModalOpen(false)}
-                      className="px-4 py-2 rounded-xl text-xs font-mono font-semibold bg-surface-elevated hover:bg-surface-subtle text-slate-700 dark:text-slate-300 hairline-border transition-colors disabled:opacity-40"
+                      className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-lg text-sm font-sans font-semibold bg-surface-elevated hover:bg-surface-subtle text-slate-700 dark:text-zinc-200 hairline-border transition-colors disabled:opacity-40"
                     >
                       Hủy bỏ
                     </button>
@@ -2079,19 +2222,19 @@ export default function AdminBannersPage() {
                     <button
                       type="submit"
                       disabled={modalLoading || imageUploading}
-                      className="inline-flex items-center gap-2 px-6 py-2 rounded-xl text-xs font-mono font-bold bg-slate-900 dark:bg-white text-white dark:text-slate-950 hover:opacity-90 transition-all disabled:opacity-50 shadow-md"
+                      className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg text-sm font-sans font-semibold bg-sky-700 hover:bg-sky-800 text-white dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 transition-colors disabled:opacity-50 shadow-sm"
                     >
                       {modalLoading || imageUploading ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                       ) : (
-                        <Check className="w-4 h-4" />
+                        <Check className="w-4 h-4" aria-hidden="true" />
                       )}
                       <span>
                         {imageUploading
                           ? 'Đang tải ảnh...'
                           : editingBanner
-                          ? 'Lưu Thay Đổi'
-                          : 'Tạo Slide Banner'}
+                          ? 'Lưu thay đổi'
+                          : 'Tạo slide banner'}
                       </span>
                     </button>
                   </div>
@@ -2101,6 +2244,20 @@ export default function AdminBannersPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Xác nhận xóa banner"
+        description={`Bạn có chắc chắn muốn xóa banner "${deleteTarget?.title || ''}"? Hành động này không thể hoàn tác.`}
+        confirmLabel="Xóa banner"
+        cancelLabel="Hủy"
+        variant="danger"
+        loading={isDeleting}
+        onConfirm={confirmDeleteBanner}
+        onCancel={() => {
+          if (!isDeleting) setDeleteTarget(null);
+        }}
+      />
     </div>
   );
 }

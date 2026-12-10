@@ -34,13 +34,14 @@ export default function RootLayout({
                   } else if (theme === 'dark') {
                     document.documentElement.classList.add('dark');
                   }
+                  document.documentElement.style.colorScheme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
                 } catch(e) {}
               })();
             `,
           }}
         />
       </head>
-      <body className={`${plusJakartaSans.variable} font-sans min-h-screen bg-transparent text-foreground antialiased selection:bg-cyan-500 selection:text-white`}>
+      <body className="font-sans min-h-screen bg-surface-canvas text-foreground antialiased selection:bg-sky-600 selection:text-white dark:selection:bg-sky-400 dark:selection:text-slate-950">
         <Providers>
           <StorefrontWrapper>{children}</StorefrontWrapper>
         </Providers>

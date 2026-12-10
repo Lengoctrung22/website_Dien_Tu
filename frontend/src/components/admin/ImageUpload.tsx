@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useId } from 'react';
 import Image from 'next/image';
 import {
   UploadCloud,
@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { fetchApi } from '@/lib/api';
 import { isValidImageSrc, normalizeImageSrc } from '@/lib/imageBlender';
+import { DEFAULT_PRODUCT_IMAGE } from '@/lib/utils';
+import SafeImage from '@/components/ui/SafeImage';
 
 interface SingleImageUploadProps {
   label: string;
@@ -40,6 +42,8 @@ export function SingleImageUpload({
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const urlInputId = useId();
+  const fileInputId = useId();
 
   const normalizedValue = normalizeImageSrc(value);
   const isValidFormat = isValidImageSrc(normalizedValue);
@@ -188,19 +192,22 @@ export function SingleImageUpload({
   };
 
   return (
-    <div ref={containerRef} className="space-y-2" onPaste={handlePaste}>
-      <div className="flex items-center justify-between">
-        <label className="block font-bold text-slate-800 dark:text-slate-200 text-xs">
-          {label} {required && <span className="text-rose-600 dark:text-signal-rose">*</span>}
+    <div ref={containerRef} className="space-y-2.5" onPaste={handlePaste}>
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <label
+          htmlFor={mode === 'url' ? urlInputId : fileInputId}
+          className="block font-semibold text-slate-800 dark:text-zinc-200 text-sm font-sans"
+        >
+          {label} {required && <span className="text-rose-600 dark:text-rose-400">*</span>}
         </label>
-        <div className="flex items-center gap-1 bg-surface-subtle/50 dark:bg-surface-elevated p-0.5 rounded-lg text-[11px] font-mono">
+        <div className="flex items-center gap-1 bg-surface-subtle/60 dark:bg-surface-elevated p-1 rounded-lg text-xs font-sans">
           <button
             type="button"
             onClick={() => setMode('upload')}
-            className={`px-2.5 py-0.5 rounded-md transition-all ${
+            className={`min-h-[40px] px-3 py-1.5 rounded-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 ${
               mode === 'upload'
-                ? 'bg-surface-card text-slate-950 dark:text-white hairline-border font-bold shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium'
+                ? 'bg-surface-card text-slate-950 dark:text-white hairline-border font-semibold shadow-sm'
+                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white font-medium'
             }`}
           >
             Từ máy tính
@@ -208,10 +215,10 @@ export function SingleImageUpload({
           <button
             type="button"
             onClick={() => setMode('url')}
-            className={`px-2.5 py-0.5 rounded-md transition-all ${
+            className={`min-h-[40px] px-3 py-1.5 rounded-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 ${
               mode === 'url'
-                ? 'bg-surface-card text-slate-950 dark:text-white hairline-border font-bold shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium'
+                ? 'bg-surface-card text-slate-950 dark:text-white hairline-border font-semibold shadow-sm'
+                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white font-medium'
             }`}
           >
             Nhập URL
@@ -220,6 +227,7 @@ export function SingleImageUpload({
       </div>
 
       <input
+        id={fileInputId}
         ref={fileInputRef}
         type="file"
         accept="image/png,image/jpeg,image/jpg,image/webp,image/gif"
@@ -231,7 +239,9 @@ export function SingleImageUpload({
         <div className="space-y-2">
           <div className="relative">
             <input
+              id={urlInputId}
               type="text"
+              aria-label={label}
               placeholder="https://images.unsplash.com/photo-... hoặc /uploads/..."
               value={value}
               onChange={(e) => {
@@ -248,19 +258,19 @@ export function SingleImageUpload({
                   }
                 }
               }}
-              className="w-full pl-8 pr-3 py-2 rounded-lg bg-surface-subtle/40 dark:bg-surface-elevated hairline-border text-xs text-slate-900 dark:text-white placeholder:text-slate-500 focus:outline-none focus:border-slate-500 dark:focus:border-signal-cyan font-mono"
+              className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-lg bg-surface-elevated/60 dark:bg-surface-elevated hairline-border text-sm font-sans text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-zinc-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 focus-visible:border-sky-600 dark:focus-visible:border-sky-400"
             />
-            <LinkIcon className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <LinkIcon className="w-4 h-4 text-slate-500 dark:text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
           </div>
           {value.trim() && (
-            <div className="flex items-center gap-3 p-2 rounded-xl bg-surface-subtle/30 dark:bg-surface-elevated/70 hairline-border surface-bevel">
+            <div className="flex items-center gap-3 p-2.5 rounded-xl bg-surface-subtle/40 dark:bg-surface-elevated/70 hairline-border surface-bevel">
               <div className="relative w-12 h-12 rounded-lg overflow-hidden hairline-border flex-shrink-0 bg-surface-subtle/50 flex items-center justify-center">
                 {!isValidFormat || imageLoadError ? (
-                  <AlertCircle className="w-5 h-5 text-rose-500" />
+                  <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
                 ) : (
                   <Image
                     src={normalizedValue}
-                    alt="Preview"
+                    alt="Xem trước ảnh"
                     fill
                     className="object-cover"
                     unoptimized
@@ -270,20 +280,20 @@ export function SingleImageUpload({
                 )}
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-[11px] font-mono text-slate-600 dark:text-slate-400 truncate">{normalizedValue}</p>
+                <p className="text-xs font-mono text-slate-600 dark:text-zinc-400 truncate">{normalizedValue}</p>
                 {!isValidFormat ? (
-                  <p className="text-[10px] font-mono text-amber-600 dark:text-amber-400 mt-0.5">
+                  <p className="text-xs font-sans text-amber-700 dark:text-amber-400 mt-0.5">
                     Đường dẫn cần bắt đầu bằng https://, http:// hoặc /uploads/...
                   </p>
                 ) : imageLoadError ? (
-                  <div className="flex items-center gap-2 mt-0.5">
-                    <p className="text-[10px] font-mono text-rose-600 dark:text-signal-rose">
+                  <div className="flex items-center flex-wrap gap-2 mt-1">
+                    <p className="text-xs font-sans text-rose-700 dark:text-rose-400">
                       Không tải được ảnh từ đường dẫn này (404 hoặc bị chặn).
                     </p>
                     <button
                       type="button"
                       onClick={() => setFailedImageSrc(null)}
-                      className="text-[10px] font-mono font-bold text-cyan-600 dark:text-signal-cyan hover:underline"
+                      className="min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-sans font-semibold text-sky-700 dark:text-sky-400 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
                     >
                       Thử lại
                     </button>
@@ -296,10 +306,11 @@ export function SingleImageUpload({
                   setFailedImageSrc(null);
                   onChange('');
                 }}
-                className="p-1 rounded-lg text-rose-600 dark:text-signal-rose hover:bg-rose-500/10 transition-colors"
+                aria-label="Xóa ảnh"
+                className="w-10 h-10 inline-flex items-center justify-center rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                 title="Xóa ảnh"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
           )}
@@ -308,14 +319,14 @@ export function SingleImageUpload({
         <div>
           {value.trim() ? (
             /* Preview existing uploaded image */
-            <div className="relative group rounded-xl hairline-border surface-bevel bg-surface-subtle/30 dark:bg-surface-elevated/70 p-3 flex items-center gap-4 transition-all">
+            <div className="relative group rounded-xl hairline-border surface-bevel bg-surface-subtle/40 dark:bg-surface-elevated/70 p-3 flex items-center gap-3.5 transition-all">
               <div className="relative w-16 h-16 rounded-lg overflow-hidden hairline-border flex-shrink-0 bg-surface-subtle/50 shadow-sm flex items-center justify-center">
                 {!isValidFormat || imageLoadError ? (
-                  <AlertCircle className="w-6 h-6 text-rose-500" />
+                  <AlertCircle className="w-6 h-6 text-rose-600 dark:text-rose-400" aria-hidden="true" />
                 ) : (
                   <Image
                     src={normalizedValue}
-                    alt="Thumbnail"
+                    alt="Ảnh xem trước"
                     fill
                     className="object-cover"
                     unoptimized
@@ -327,38 +338,38 @@ export function SingleImageUpload({
 
               <div className="flex-1 min-w-0 space-y-1">
                 {!isValidFormat || imageLoadError ? (
-                  <div className="flex items-center gap-1.5 text-rose-600 dark:text-signal-rose font-semibold text-xs">
-                    <AlertCircle className="w-3.5 h-3.5" />
+                  <div className="flex items-center flex-wrap gap-1.5 text-rose-700 dark:text-rose-400 font-semibold text-xs font-sans">
+                    <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
                     <span>Không thể hiển thị ảnh (kiểm tra lại đường dẫn)</span>
                     {imageLoadError && (
                       <button
                         type="button"
                         onClick={() => setFailedImageSrc(null)}
-                        className="ml-1 text-[11px] font-mono font-bold text-cyan-600 dark:text-signal-cyan hover:underline"
+                        className="min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-sans font-semibold text-sky-700 dark:text-sky-400 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
                       >
                         Thử lại
                       </button>
                     )}
                   </div>
                 ) : (
-                  <div className="flex items-center gap-1.5 text-emerald-700 dark:text-signal-emerald font-semibold text-xs">
-                    <ImageIcon className="w-3.5 h-3.5" />
+                  <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-semibold text-xs font-sans">
+                    <ImageIcon className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
                     <span>Ảnh đã sẵn sàng (Hỗ trợ Ctrl+V để dán ảnh mới)</span>
                   </div>
                 )}
-                <p className="text-[11px] font-mono text-slate-600 dark:text-slate-400 truncate max-w-xs">{normalizedValue}</p>
+                <p className="text-xs font-mono text-slate-600 dark:text-zinc-400 truncate w-full">{normalizedValue}</p>
 
-                <div className="flex items-center gap-2 pt-1">
+                <div className="flex items-center flex-wrap gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={isUploading}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-mono font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-surface-elevated dark:hover:bg-surface-subtle text-slate-950 dark:text-white hairline-border border-slate-300 dark:border-white/10 transition-colors shadow-sm"
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-sans font-semibold bg-surface-elevated hover:bg-surface-subtle text-slate-900 dark:text-white hairline-border transition-colors shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
                   >
                     {isUploading ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                     ) : (
-                      <RefreshCw className="w-3 h-3" />
+                      <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                     )}
                     <span>Đổi ảnh</span>
                   </button>
@@ -368,10 +379,11 @@ export function SingleImageUpload({
                       href={normalizedValue}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="p-1 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors"
+                      aria-label="Xem ảnh gốc"
+                      className="w-10 h-10 inline-flex items-center justify-center rounded-lg text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-white hover:bg-surface-elevated transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
                       title="Xem ảnh gốc"
                     >
-                      <ExternalLink className="w-3.5 h-3.5" />
+                      <ExternalLink className="w-4 h-4" aria-hidden="true" />
                     </a>
                   )}
 
@@ -381,10 +393,11 @@ export function SingleImageUpload({
                       setFailedImageSrc(null);
                       onChange('');
                     }}
-                    className="p-1 rounded-lg text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-signal-rose transition-colors"
+                    aria-label="Xóa ảnh"
+                    className="w-10 h-10 inline-flex items-center justify-center rounded-lg text-slate-600 hover:text-rose-600 dark:text-zinc-400 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                     title="Xóa ảnh"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -392,7 +405,9 @@ export function SingleImageUpload({
           ) : (
             /* Upload Dropzone */
             <div
+              role="button"
               tabIndex={0}
+              aria-label={`${label} — Bấm để chọn tệp, kéo thả hoặc dán ảnh`}
               onDragOver={handleDragOver}
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
@@ -403,29 +418,29 @@ export function SingleImageUpload({
                   fileInputRef.current?.click();
                 }
               }}
-              className={`border border-dashed rounded-xl p-4 text-center cursor-pointer transition-all focus:outline-none focus:border-signal-cyan ${
+              className={`border border-dashed rounded-xl p-4 text-center cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400 ${
                 isDragging
-                  ? 'border-slate-900 bg-slate-100 dark:border-signal-cyan dark:bg-signal-cyan/10 scale-[0.99]'
-                  : 'border-slate-300 dark:border-white/10 hover:border-slate-400 dark:hover:border-signal-cyan/50 bg-surface-subtle/20 dark:bg-surface-elevated/40'
+                  ? 'border-sky-600 bg-sky-500/10 dark:border-sky-400 dark:bg-sky-400/10 scale-[0.99]'
+                  : 'border-slate-300 dark:border-white/15 hover:border-sky-600/60 dark:hover:border-sky-400/60 bg-surface-subtle/20 dark:bg-surface-elevated/40'
               }`}
             >
               {isUploading ? (
                 <div className="flex flex-col items-center justify-center py-3 space-y-2">
-                  <Loader2 className="w-6 h-6 text-slate-900 dark:text-signal-cyan animate-spin" />
-                  <p className="text-xs font-bold text-slate-900 dark:text-white">
+                  <Loader2 className="w-6 h-6 text-sky-700 dark:text-sky-400 animate-spin" aria-hidden="true" />
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white font-sans">
                     Đang tải ảnh lên máy chủ...
                   </p>
-                  <p className="text-[10px] text-slate-600 dark:text-slate-400 font-mono">Vui lòng đợi trong giây lát</p>
+                  <p className="text-xs text-slate-600 dark:text-zinc-400 font-sans">Vui lòng đợi trong giây lát</p>
                 </div>
               ) : (
                 <div className="flex flex-col items-center justify-center py-2 space-y-1.5">
                   <div className="w-9 h-9 rounded-lg bg-surface-elevated hairline-border text-slate-900 dark:text-white flex items-center justify-center">
-                    <UploadCloud className="w-4 h-4" />
+                    <UploadCloud className="w-4 h-4" aria-hidden="true" />
                   </div>
-                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  <p className="text-sm font-semibold text-slate-800 dark:text-zinc-200 font-sans">
                     Bấm để chọn tệp, kéo thả hoặc dán ảnh (Ctrl+V) vào đây
                   </p>
-                  <p className="text-[10px] font-mono text-slate-600 dark:text-slate-400">{helperText}</p>
+                  <p className="text-xs font-sans text-slate-600 dark:text-zinc-400">{helperText}</p>
                 </div>
               )}
             </div>
@@ -434,8 +449,11 @@ export function SingleImageUpload({
       )}
 
       {errorMsg && (
-        <div className="flex items-center gap-1.5 text-xs text-rose-700 dark:text-signal-rose bg-rose-500/10 p-2 rounded-lg hairline-border border-rose-500/20 font-medium">
-          <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+        <div
+          role="alert"
+          className="flex items-center gap-2 text-xs font-sans text-rose-700 dark:text-rose-400 bg-rose-500/10 p-2.5 rounded-lg border border-rose-500/25 font-medium"
+        >
+          <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
           <span>{errorMsg}</span>
         </div>
       )}
@@ -452,7 +470,7 @@ interface GalleryUploadProps {
 }
 
 export function GalleryUpload({
-  label = 'Bộ sưu tập ảnh phụ (Gallery)',
+  label = 'Bộ sưu tập ảnh phụ',
   images,
   onChange,
   maxImages = 8,
@@ -461,6 +479,7 @@ export function GalleryUpload({
   const [isUploading, setIsUploading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputId = useId();
 
   useEffect(() => {
     onUploadingChange?.(isUploading);
@@ -495,7 +514,7 @@ export function GalleryUpload({
       if (res.success && res.data) {
         const newUrls: string[] = [];
         if (res.data.files && Array.isArray(res.data.files)) {
-          res.data.files.forEach((f: any) => {
+          res.data.files.forEach((f: { url?: string }) => {
             if (f.url) newUrls.push(f.url);
           });
         } else if (res.data.url) {
@@ -519,15 +538,22 @@ export function GalleryUpload({
   };
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between">
-        <label className="block font-bold text-slate-800 dark:text-slate-200 text-xs">
-          {label} <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400">({images.length}/{maxImages})</span>
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <label
+          htmlFor={galleryInputId}
+          className="block font-semibold text-slate-800 dark:text-zinc-200 text-sm font-sans"
+        >
+          {label}{' '}
+          <span className="font-mono tabular-nums text-slate-600 dark:text-zinc-400">
+            ({images.length}/{maxImages})
+          </span>
         </label>
-        <span className="text-[10px] text-slate-600 dark:text-slate-400 font-mono">Tối đa {maxImages} ảnh chi tiết</span>
+        <span className="text-xs text-slate-600 dark:text-zinc-400 font-sans">Tối đa {maxImages} ảnh chi tiết</span>
       </div>
 
       <input
+        id={galleryInputId}
         ref={fileInputRef}
         type="file"
         multiple
@@ -539,37 +565,57 @@ export function GalleryUpload({
         }}
       />
 
-      <div className="grid grid-cols-4 sm:grid-cols-5 gap-2.5">
-        {images.map((img, idx) => (
-          <div
-            key={idx}
-            className="relative aspect-square rounded-lg overflow-hidden hairline-border bg-surface-subtle/50 group shadow-sm"
-          >
-            <Image src={img} alt={`Gallery ${idx + 1}`} fill className="object-cover" unoptimized />
-            <button
-              type="button"
-              onClick={() => handleRemove(idx)}
-              className="absolute top-1 right-1 w-5 h-5 rounded-md bg-black/80 text-white hover:bg-rose-600 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-              title="Xóa ảnh"
+      <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5">
+        {images.map((img, idx) => {
+          const normalizedImg = normalizeImageSrc(img);
+          const isValidImg = isValidImageSrc(normalizedImg);
+          return (
+            <div
+              key={idx}
+              className="relative aspect-square rounded-lg overflow-hidden hairline-border bg-surface-subtle/50 group shadow-sm"
             >
-              <X className="w-3 h-3" />
-            </button>
-          </div>
-        ))}
+              {isValidImg ? (
+                <SafeImage
+                  src={normalizedImg}
+                  fallbackSrc={DEFAULT_PRODUCT_IMAGE}
+                  alt={`Ảnh phụ ${idx + 1}`}
+                  fill
+                  sizes="120px"
+                  className="object-cover"
+                  unoptimized
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center bg-surface-subtle/60 dark:bg-surface-elevated">
+                  <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => handleRemove(idx)}
+                aria-label={`Xóa ảnh phụ ${idx + 1}`}
+                className="absolute top-1 right-1 w-10 h-10 rounded-lg bg-slate-950/80 text-white hover:bg-rose-600 flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                title="Xóa ảnh"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          );
+        })}
 
         {images.length < maxImages && (
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={isUploading}
-            className="aspect-square rounded-lg border border-dashed border-slate-300 dark:border-white/10 hover:border-slate-400 dark:hover:border-signal-cyan flex flex-col items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-all bg-surface-subtle/20 dark:bg-surface-elevated/40"
+            aria-label={`Thêm ảnh vào ${label}`}
+            className="min-h-[40px] aspect-square rounded-lg border border-dashed border-slate-300 dark:border-white/15 hover:border-sky-600 dark:hover:border-sky-400 flex flex-col items-center justify-center text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white transition-all bg-surface-subtle/20 dark:bg-surface-elevated/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 dark:focus-visible:ring-sky-400"
           >
             {isUploading ? (
-              <Loader2 className="w-4 h-4 animate-spin text-slate-900 dark:text-signal-cyan" />
+              <Loader2 className="w-4 h-4 animate-spin text-sky-700 dark:text-sky-400" aria-hidden="true" />
             ) : (
               <>
-                <Plus className="w-4 h-4" />
-                <span className="text-[10px] font-mono font-bold mt-0.5">Thêm</span>
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span className="text-xs font-sans font-semibold mt-0.5">Thêm</span>
               </>
             )}
           </button>
@@ -577,8 +623,11 @@ export function GalleryUpload({
       </div>
 
       {errorMsg && (
-        <div className="flex items-center gap-1.5 text-xs text-rose-700 dark:text-signal-rose bg-rose-500/10 p-2 rounded-lg hairline-border border-rose-500/20 font-medium">
-          <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+        <div
+          role="alert"
+          className="flex items-center gap-2 text-xs font-sans text-rose-700 dark:text-rose-400 bg-rose-500/10 p-2.5 rounded-lg border border-rose-500/25 font-medium"
+        >
+          <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
           <span>{errorMsg}</span>
         </div>
       )}

@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useState, useEffect, useCallback } from 'react';
+import { Suspense, useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -16,10 +16,10 @@ import {
   RefreshCw,
   Eye,
   CreditCard,
-  Sparkles,
 } from 'lucide-react';
 import { fetchApi } from '@/lib/api';
 import { formatVND } from '@/lib/utils';
+import { useToast } from '@/components/ui/Toast';
 
 interface CustomerInfo {
   name: string;
@@ -50,10 +50,18 @@ interface OrderData {
   createdAt: string;
 }
 
+const BANK_INFO = {
+  bankName: 'Ngân hàng Quân Đội (MB Bank)',
+  bin: '970422',
+  accountNumber: '010253534444',
+  accountHolder: 'LE NGOC TRUNG',
+};
+
 function PaymentQRContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const orderCode = searchParams.get('orderCode');
+  const { toast } = useToast();
 
   const [order, setOrder] = useState<OrderData | null>(null);
   const [loading, setLoading] = useState(Boolean(orderCode));
@@ -62,31 +70,40 @@ function PaymentQRContent() {
   );
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [qrMode, setQrMode] = useState<'dynamic' | 'original'>('dynamic');
+  const [qrImageErrorForCode, setQrImageErrorForCode] = useState<string | null>(null);
   const [isNotifying, setIsNotifying] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [confirmPhone, setConfirmPhone] = useState('');
   const [needsPhoneInput, setNeedsPhoneInput] = useState(false);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
 
-  const BANK_INFO = {
-    bankName: 'Ngân hàng Quân Đội (MB Bank)',
-    bin: '970422',
-    accountNumber: '010253534444',
-    accountHolder: 'LE NGOC TRUNG',
-  };
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const confirmPhoneInputRef = useRef<HTMLInputElement>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    const timer = setTimeout(() => {
-      setToastMessage(null);
-    }, 3000);
-    return () => clearTimeout(timer);
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
-    if (!orderCode) return;
-
     let isMounted = true;
     async function loadOrder() {
+      await Promise.resolve();
+      if (!isMounted) return;
+
+      if (!orderCode) {
+        setOrder(null);
+        setError('Không tìm thấy mã đơn hàng trong đường dẫn.');
+        setLoading(false);
+        return;
+      }
+
+      setLoading(true);
+      setError(null);
+      setOrder(null);
+      setNeedsPhoneInput(false);
+      setPhoneError(null);
+
       try {
         let storedPhone = '';
         if (typeof window !== 'undefined') {
@@ -109,9 +126,9 @@ function PaymentQRContent() {
         } else {
           setError(res.message || 'Không thể tải thông tin đơn hàng');
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (!isMounted) return;
-        setError(err.message || 'Lỗi kết nối máy chủ');
+        setError(err instanceof Error ? err.message : 'Lỗi kết nối máy chủ');
       } finally {
         if (isMounted) {
           setLoading(false);
@@ -126,12 +143,19 @@ function PaymentQRContent() {
     };
   }, [orderCode]);
 
+  const markCopied = (fieldId: string, label: string) => {
+    setCopiedField(fieldId);
+    toast.success(`Đã sao chép ${label}`);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
+      setCopiedField(null);
+    }, 2000);
+  };
+
   const handleCopy = async (text: string, fieldId: string, label: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedField(fieldId);
-      showToast(`Đã sao chép ${label}!`);
-      setTimeout(() => setCopiedField(null), 2000);
+      markCopied(fieldId, label);
     } catch {
       const textarea = document.createElement('textarea');
       textarea.value = text;
@@ -139,9 +163,7 @@ function PaymentQRContent() {
       textarea.select();
       document.execCommand('copy');
       document.body.removeChild(textarea);
-      setCopiedField(fieldId);
-      showToast(`Đã sao chép ${label}!`);
-      setTimeout(() => setCopiedField(null), 2000);
+      markCopied(fieldId, label);
     }
   };
 
@@ -151,7 +173,7 @@ function PaymentQRContent() {
     let phoneToVerify = confirmPhone.trim();
     if (!phoneToVerify && typeof window !== 'undefined') {
       try {
-        phoneToVerify = sessionStorage.getItem(`tg_order_phone_${order.orderCode}`) || '';
+        phoneToVerify = (sessionStorage.getItem(`tg_order_phone_${order.orderCode}`) || '').trim();
       } catch {}
     }
     if (
@@ -159,9 +181,28 @@ function PaymentQRContent() {
       order.customerInfo?.phone &&
       !String(order.customerInfo.phone).includes('*')
     ) {
-      phoneToVerify = order.customerInfo.phone;
+      phoneToVerify = String(order.customerInfo.phone).trim();
     }
 
+    if (needsPhoneInput || String(order.customerInfo?.phone || '').includes('*')) {
+      if (!phoneToVerify) {
+        const msg = 'Vui lòng nhập số điện thoại đặt hàng để xác nhận chuyển khoản.';
+        setPhoneError(msg);
+        toast.error(msg);
+        confirmPhoneInputRef.current?.focus();
+        return;
+      }
+      const normalizedPhone = phoneToVerify.replace(/[\s.-]/g, '');
+      if (!/^(?:\+84[1-9][0-9]{7,9}|0[0-9]{8,10})$/.test(normalizedPhone)) {
+        const msg = 'Số điện thoại xác thực chưa đúng định dạng (ví dụ: 0912345678).';
+        setPhoneError(msg);
+        toast.error(msg);
+        confirmPhoneInputRef.current?.focus();
+        return;
+      }
+    }
+
+    setPhoneError(null);
     setIsNotifying(true);
     try {
       const res = await fetchApi(`/orders/${order.orderCode}/notify-paid`, {
@@ -175,15 +216,15 @@ function PaymentQRContent() {
             sessionStorage.setItem(`tg_order_phone_${order.orderCode}`, phoneToVerify);
           } catch {}
         }
-        showToast('Xác nhận đã chuyển khoản thành công!');
+        toast.success('Đã ghi nhận thông báo chuyển khoản thành công');
         router.push(`/payment-result?orderCode=${order.orderCode}&notified=true`);
       } else {
         setNeedsPhoneInput(true);
-        showToast(res.message || 'Vui lòng nhập số điện thoại đặt hàng để xác nhận');
+        toast.error(res.message || 'Vui lòng nhập số điện thoại đặt hàng để xác nhận');
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setNeedsPhoneInput(true);
-      showToast(err.message || 'Lỗi kết nối khi gửi thông báo');
+      toast.error(err instanceof Error ? err.message : 'Lỗi kết nối khi gửi thông báo');
     } finally {
       setIsNotifying(false);
     }
@@ -191,15 +232,20 @@ function PaymentQRContent() {
 
   if (loading) {
     return (
-      <div className="min-h-[70vh] flex flex-col items-center justify-center space-y-4 px-4">
-        <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center animate-pulse">
-          <RefreshCw className="w-6 h-6 text-cyan-500 animate-spin" />
+      <div className="min-h-[70vh] flex flex-col items-center justify-center space-y-4 px-4 font-sans">
+        <div className="w-12 h-12 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-center justify-center">
+          <RefreshCw className="w-6 h-6 text-sky-700 dark:text-sky-400 animate-spin" aria-hidden="true" />
         </div>
         <div className="text-center space-y-1">
-          <p className="font-mono text-sm font-semibold text-slate-800 dark:text-slate-200">
-            Đang khởi tạo cổng thanh toán VietQR MB Bank...
+          <p className="text-sm font-semibold text-slate-800 dark:text-zinc-200">
+            Đang tải thông tin thanh toán VietQR MB Bank...
           </p>
-          <p className="font-mono text-xs text-slate-500">Mã đơn: {orderCode || '...'}</p>
+          <p className="font-sans text-xs text-slate-600 dark:text-zinc-400">
+            Mã đơn:{' '}
+            <span className="font-mono tabular-nums font-semibold text-slate-800 dark:text-zinc-200">
+              {orderCode || '...'}
+            </span>
+          </p>
         </div>
       </div>
     );
@@ -207,27 +253,27 @@ function PaymentQRContent() {
 
   if (error || !order) {
     return (
-      <div className="max-w-md mx-auto my-16 px-4">
-        <div className="rounded-2xl border hairline-border surface-bevel bg-surface-card p-6 text-center space-y-4 shadow-xl">
-          <div className="w-12 h-12 mx-auto rounded-full bg-rose-500/10 border border-rose-500/30 flex items-center justify-center text-rose-500">
-            <AlertCircle className="w-6 h-6" />
+      <div className="max-w-md mx-auto my-16 px-4 font-sans">
+        <div className="rounded-xl border hairline-border surface-bevel bg-surface-card p-6 text-center space-y-4 shadow-sm">
+          <div className="w-12 h-12 mx-auto rounded-full bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-600 dark:text-rose-400">
+            <AlertCircle className="w-6 h-6" aria-hidden="true" />
           </div>
-          <h2 className="text-base font-bold text-slate-900 dark:text-white">
+          <h1 className="text-lg font-bold text-slate-900 dark:text-zinc-100">
             Không tìm thấy thông tin đơn hàng
-          </h2>
-          <p className="text-xs font-mono text-slate-600 dark:text-slate-400">
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-zinc-400">
             {error || 'Mã đơn hàng không hợp lệ hoặc đã bị thay đổi.'}
           </p>
-          <div className="pt-2 flex flex-col gap-2">
+          <div className="pt-2 flex flex-col gap-2.5">
             <Link
               href="/checkout"
-              className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-signal-cyan dark:hover:bg-cyan-400 text-white dark:text-slate-950 text-xs font-mono font-bold transition-all"
+              className="w-full min-h-[44px] py-2.5 px-4 rounded-lg bg-sky-700 hover:bg-sky-800 dark:bg-sky-400 dark:hover:bg-sky-300 text-white dark:text-slate-950 text-sm font-semibold inline-flex items-center justify-center transition-colors"
             >
-              Quay lại giỏ hàng / Đặt lại
+              Quay lại thanh toán
             </Link>
             <Link
               href="/"
-              className="w-full py-2 px-4 rounded-xl border hairline-border hover:bg-slate-100 dark:hover:bg-surface-elevated text-xs font-mono text-slate-600 dark:text-slate-400 transition-all"
+              className="w-full min-h-[44px] py-2.5 px-4 rounded-lg border hairline-border hover:bg-surface-elevated text-sm font-semibold text-slate-700 dark:text-zinc-300 inline-flex items-center justify-center transition-colors"
             >
               Về trang chủ
             </Link>
@@ -238,65 +284,54 @@ function PaymentQRContent() {
   }
 
   const dynamicQrUrl = `https://img.vietqr.io/image/${BANK_INFO.bin}-${BANK_INFO.accountNumber}-compact2.png?amount=${order.totalAmount}&addInfo=${encodeURIComponent(order.orderCode)}&accountName=${encodeURIComponent(BANK_INFO.accountHolder)}`;
-
   const isAlreadyPaid = order.paymentStatus === 'paid';
+  const qrImageError = qrImageErrorForCode === order.orderCode;
+  const showStaticQr = qrMode === 'original' || qrImageError;
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div className="fixed top-6 right-6 z-50 animate-bounce">
-          <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900/95 dark:bg-surface-elevated/95 border border-cyan-500/40 text-white shadow-2xl backdrop-blur-md text-xs font-mono">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>{toastMessage}</span>
-          </div>
-        </div>
-      )}
-
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 font-sans">
       {/* Breadcrumb & Navigation */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           href={`/order-tracking?orderCode=${order.orderCode}${
             order.customerInfo?.phone && !String(order.customerInfo.phone).includes('*')
               ? `&phone=${encodeURIComponent(order.customerInfo.phone)}`
               : ''
           }`}
-          className="text-xs font-mono text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white flex items-center gap-1.5 transition-colors"
+          className="min-h-[40px] text-sm text-slate-600 dark:text-zinc-400 hover:text-sky-700 dark:hover:text-sky-400 inline-flex items-center gap-1.5 font-semibold transition-colors"
         >
-          <ArrowLeft className="w-4 h-4" />
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           <span>Quay lại kiểm tra đơn hàng</span>
         </Link>
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-mono font-bold uppercase bg-cyan-500/10 text-cyan-600 dark:text-signal-cyan border border-cyan-500/20">
-            <Sparkles className="w-3 h-3" />
-            VietQR MB Bank Gateway
-          </span>
-        </div>
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-500/20">
+          <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Chuyển khoản VietQR · MB Bank</span>
+        </span>
       </div>
 
       {/* Header Banner */}
-      <div className="rounded-2xl border hairline-border surface-bevel bg-surface-card p-6 shadow-sm">
+      <div className="rounded-xl border hairline-border surface-bevel bg-surface-card p-5 sm:p-6 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-              <Building2 className="w-6 h-6 text-cyan-600 dark:text-signal-cyan" />
-              Thanh Toán Quét Mã VietQR MB Bank
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-zinc-100 flex items-center gap-2">
+              <Building2 className="w-6 h-6 text-sky-700 dark:text-sky-400 shrink-0" aria-hidden="true" />
+              <span>Thanh toán quét mã VietQR MB Bank</span>
             </h1>
-            <p className="text-xs font-mono text-slate-600 dark:text-slate-400">
-              Mở ứng dụng ngân hàng bất kỳ để quét mã QR hoặc chuyển khoản theo thông tin bên dưới.
+            <p className="text-sm text-slate-600 dark:text-zinc-400">
+              Mở ứng dụng ngân hàng để quét mã QR hoặc chuyển khoản đúng thông tin bên dưới.
             </p>
           </div>
-          <div className="flex items-center gap-3 self-start sm:self-auto">
-            <div className="text-right">
-              <p className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">Mã đơn hàng</p>
-              <p className="text-sm font-mono font-extrabold text-cyan-600 dark:text-signal-cyan">
+          <div className="flex items-center gap-4 self-start sm:self-auto">
+            <div className="sm:text-right">
+              <p className="text-xs text-slate-600 dark:text-zinc-400 font-medium">Mã đơn hàng</p>
+              <p className="text-sm font-mono tabular-nums font-bold text-sky-700 dark:text-sky-400">
                 #{order.orderCode}
               </p>
             </div>
             <div className="h-8 w-px bg-slate-200 dark:bg-white/10" />
-            <div className="text-right">
-              <p className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">Tổng tiền</p>
-              <p className="text-sm font-mono font-extrabold text-emerald-600 dark:text-signal-emerald">
+            <div className="sm:text-right">
+              <p className="text-xs text-slate-600 dark:text-zinc-400 font-medium">Tổng tiền</p>
+              <p className="text-sm font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
                 {formatVND(order.totalAmount)}
               </p>
             </div>
@@ -305,21 +340,21 @@ function PaymentQRContent() {
       </div>
 
       {isAlreadyPaid && (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-3">
+            <CheckCircle2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
             <div>
-              <p className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-300">
+              <p className="text-sm font-bold text-emerald-800 dark:text-emerald-300">
                 Đơn hàng đã được xác nhận thanh toán thành công!
               </p>
-              <p className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
-                Nhân viên kho TechGear đang tiến hành đóng gói và giao hàng cho bạn.
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400">
+                Nhân viên kho TechGear Pro đang tiến hành đóng gói và giao hàng cho bạn.
               </p>
             </div>
           </div>
           <Link
             href={`/payment-result?orderCode=${order.orderCode}`}
-            className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-mono font-bold hover:bg-emerald-700 transition-colors shrink-0"
+            className="min-h-[40px] px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-slate-950 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-colors shrink-0"
           >
             Xem kết quả
           </Link>
@@ -330,43 +365,49 @@ function PaymentQRContent() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Column: QR Code & Mode Toggle (5 cols) */}
         <div className="lg:col-span-5 space-y-4">
-          <div className="rounded-2xl border hairline-border surface-bevel bg-surface-card p-5 space-y-4 shadow-md text-center">
+          <div className="rounded-xl border hairline-border surface-bevel bg-surface-card p-5 space-y-4 shadow-sm text-center">
             {/* View Mode Toggle */}
-            <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-surface-elevated border hairline-border w-full">
+            <div className="inline-flex p-1 rounded-lg bg-surface-elevated border hairline-border w-full gap-1">
               <button
                 type="button"
-                onClick={() => setQrMode('dynamic')}
-                className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-mono font-bold transition-all flex items-center justify-center gap-1.5 ${
+                aria-pressed={qrMode === 'dynamic'}
+                onClick={() => {
+                  setQrImageErrorForCode(null);
+                  setQrMode('dynamic');
+                }}
+                className={`flex-1 min-h-[40px] py-2 px-2.5 rounded-md text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 ${
                   qrMode === 'dynamic'
-                    ? 'bg-white dark:bg-slate-800 text-cyan-600 dark:text-signal-cyan shadow-sm border hairline-border'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-surface-card text-sky-700 dark:text-sky-400 shadow-sm border hairline-border'
+                    : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
                 }`}
               >
-                <QrCode className="w-3.5 h-3.5" />
-                <span>VietQR Động (Tự điền tiền)</span>
+                <QrCode className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>VietQR tự điền</span>
               </button>
               <button
                 type="button"
+                aria-pressed={qrMode === 'original'}
                 onClick={() => setQrMode('original')}
-                className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-mono font-bold transition-all flex items-center justify-center gap-1.5 ${
+                className={`flex-1 min-h-[40px] py-2 px-2.5 rounded-md text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 ${
                   qrMode === 'original'
-                    ? 'bg-white dark:bg-slate-800 text-cyan-600 dark:text-signal-cyan shadow-sm border hairline-border'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-surface-card text-sky-700 dark:text-sky-400 shadow-sm border hairline-border'
+                    : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
                 }`}
               >
-                <Eye className="w-3.5 h-3.5" />
-                <span>Mã QR Gốc MB Bank</span>
+                <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Mã QR MB Bank</span>
               </button>
             </div>
 
-            {/* QR Image Frame */}
-            <div className="relative mx-auto p-4 bg-white rounded-2xl border-2 border-slate-200 dark:border-cyan-500/30 shadow-inner flex flex-col items-center justify-center min-h-[300px]">
-              {qrMode === 'dynamic' ? (
+            {/* QR Image Frame (always white background for reliable bank camera scanning) */}
+            <div className="relative mx-auto p-4 bg-white rounded-xl border border-slate-200 dark:border-white/15 flex flex-col items-center justify-center min-h-[280px]">
+              {!showStaticQr ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={dynamicQrUrl}
                   alt={`VietQR TechGear ${order.orderCode}`}
-                  className="w-full max-w-[280px] h-auto object-contain rounded-lg"
+                  onError={() => setQrImageErrorForCode(order.orderCode)}
+                  className="w-full max-w-[260px] h-auto object-contain rounded-lg"
                   loading="eager"
                 />
               ) : (
@@ -374,28 +415,36 @@ function PaymentQRContent() {
                 <img
                   src="/qr-payment.jpg"
                   alt="Mã QR MB Bank LE NGOC TRUNG"
-                  className="w-full max-w-[280px] h-auto object-contain rounded-lg"
+                  className="w-full max-w-[260px] h-auto object-contain rounded-lg"
                   loading="eager"
                 />
               )}
 
-              <div className="mt-3 flex items-center gap-1.5 text-[10px] font-mono text-slate-500">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Quét bằng mọi App Ngân hàng hoặc Ví điện tử</span>
+              {qrImageError && qrMode === 'dynamic' && (
+                <p className="mt-2 text-xs text-amber-700 font-medium">
+                  Không tải được mã QR tự điền — đang hiển thị mã QR gốc MB Bank.
+                </p>
+              )}
+
+              <div className="mt-3 flex items-center gap-1.5 text-xs text-slate-600 font-medium">
+                <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+                <span>Quét bằng mọi ứng dụng ngân hàng hoặc ví điện tử</span>
               </div>
             </div>
 
             {/* Scan Guidance Note */}
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-surface-elevated/40 border hairline-border text-left space-y-1">
-              <p className="text-[11px] font-mono font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1">
-                <Clock className="w-3 h-3 text-cyan-500" />
-                Hướng dẫn chuyển khoản nhanh:
+            <div className="p-3.5 rounded-lg bg-surface-elevated border hairline-border text-left space-y-1.5">
+              <p className="text-xs font-bold text-slate-800 dark:text-zinc-200 flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                <span>Hướng dẫn chuyển khoản nhanh:</span>
               </p>
-              <ol className="text-[10px] font-mono text-slate-600 dark:text-slate-400 list-decimal list-inside space-y-0.5">
-                <li>Mở ứng dụng ngân hàng của bạn (MB, VCB, Techcombank, VPBank,...)</li>
+              <ol className="text-xs text-slate-600 dark:text-zinc-400 list-decimal list-inside space-y-1">
+                <li>Mở ứng dụng ngân hàng của bạn (MB, VCB, Techcombank, VPBank...)</li>
                 <li>Chọn Quét mã QR và hướng camera vào mã phía trên</li>
-                <li>Kiểm tra thông tin số tiền ({formatVND(order.totalAmount)}) và nội dung ({order.orderCode})</li>
-                <li>Xác nhận chuyển khoản và bấm nút bên dưới</li>
+                <li>
+                  Kiểm tra đúng số tiền (<span className="font-mono tabular-nums font-semibold">{formatVND(order.totalAmount)}</span>) và nội dung (<span className="font-mono font-semibold">{order.orderCode}</span>)
+                </li>
+                <li>Hoàn tất chuyển khoản và nhấn nút xác nhận bên cạnh</li>
               </ol>
             </div>
           </div>
@@ -403,57 +452,61 @@ function PaymentQRContent() {
 
         {/* Right Column: Bank Account Details & Copy Buttons (7 cols) */}
         <div className="lg:col-span-7 space-y-4">
-          <div className="rounded-2xl border hairline-border surface-bevel bg-surface-card p-6 space-y-5 shadow-md">
-            <div className="flex items-center justify-between pb-3 border-b hairline-border">
-              <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-900 dark:text-white flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-cyan-600 dark:text-signal-cyan" />
-                Thông Tin Tài Khoản Thụ Hưởng MB Bank
+          <div className="rounded-xl border hairline-border surface-bevel bg-surface-card p-5 sm:p-6 space-y-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b hairline-border">
+              <h2 className="text-base font-bold text-slate-900 dark:text-zinc-100 flex items-center gap-2">
+                <CreditCard className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" aria-hidden="true" />
+                <span>Thông tin tài khoản thụ hưởng</span>
               </h2>
-              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
-                24/7 NAPAS 247
+              <span className="text-xs font-semibold px-2.5 py-0.5 rounded bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border border-emerald-500/20">
+                NAPAS 24/7
               </span>
             </div>
 
             {/* Info Fields Grid */}
             <div className="space-y-3">
               {/* Field 1: Bank Name */}
-              <div className="p-3.5 rounded-xl border hairline-border bg-surface-elevated/30 flex items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <span className="text-[10px] font-mono uppercase text-slate-500">Ngân hàng nhận</span>
-                  <p className="text-xs font-mono font-bold text-slate-900 dark:text-white">
+              <div className="p-3.5 rounded-lg border hairline-border bg-surface-elevated/50 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <span className="text-xs text-slate-600 dark:text-zinc-400 font-medium block">
+                    Ngân hàng nhận
+                  </span>
+                  <p className="text-sm font-bold text-slate-900 dark:text-zinc-100">
                     {BANK_INFO.bankName}
                   </p>
                 </div>
-                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-slate-200 dark:bg-surface-card text-slate-700 dark:text-slate-300">
-                  MB BANK
+                <span className="text-xs font-bold px-2.5 py-1 rounded bg-surface-card border hairline-border text-slate-700 dark:text-zinc-300 shrink-0">
+                  MB Bank
                 </span>
               </div>
 
               {/* Field 2: Account Number (STK) */}
-              <div className="p-3.5 rounded-xl border border-cyan-500/30 bg-cyan-500/5 flex items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <span className="text-[10px] font-mono uppercase text-slate-500">Số tài khoản</span>
-                  <p className="text-base sm:text-lg font-mono font-extrabold text-cyan-600 dark:text-signal-cyan tracking-wider">
+              <div className="p-3.5 rounded-lg border border-sky-500/30 bg-sky-500/5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <span className="text-xs text-slate-600 dark:text-zinc-400 font-medium block">
+                    Số tài khoản
+                  </span>
+                  <p className="text-base sm:text-lg font-mono tabular-nums font-extrabold text-sky-700 dark:text-sky-400 tracking-wider">
                     {BANK_INFO.accountNumber}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => handleCopy(BANK_INFO.accountNumber, 'account', 'Số tài khoản')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all active:scale-95 shadow-sm ${
+                  onClick={() => handleCopy(BANK_INFO.accountNumber, 'account', 'số tài khoản')}
+                  className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors shadow-sm shrink-0 ${
                     copiedField === 'account'
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-slate-900 hover:bg-slate-800 dark:bg-signal-cyan dark:hover:bg-cyan-400 text-white dark:text-slate-950'
+                      ? 'bg-emerald-700 text-white dark:bg-emerald-500 dark:text-slate-950'
+                      : 'bg-sky-700 hover:bg-sky-800 dark:bg-sky-400 dark:hover:bg-sky-300 text-white dark:text-slate-950'
                   }`}
                 >
                   {copiedField === 'account' ? (
                     <>
-                      <Check className="w-3.5 h-3.5" />
+                      <Check className="w-4 h-4" aria-hidden="true" />
                       <span>Đã chép</span>
                     </>
                   ) : (
                     <>
-                      <Copy className="w-3.5 h-3.5" />
+                      <Copy className="w-4 h-4" aria-hidden="true" />
                       <span>Sao chép STK</span>
                     </>
                   )}
@@ -461,41 +514,47 @@ function PaymentQRContent() {
               </div>
 
               {/* Field 3: Account Holder */}
-              <div className="p-3.5 rounded-xl border hairline-border bg-surface-elevated/30 flex items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <span className="text-[10px] font-mono uppercase text-slate-500">Chủ tài khoản</span>
-                  <p className="text-xs sm:text-sm font-mono font-extrabold uppercase text-slate-900 dark:text-white">
+              <div className="p-3.5 rounded-lg border hairline-border bg-surface-elevated/50 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <span className="text-xs text-slate-600 dark:text-zinc-400 font-medium block">
+                    Chủ tài khoản
+                  </span>
+                  <p className="text-sm font-bold uppercase text-slate-900 dark:text-zinc-100">
                     {BANK_INFO.accountHolder}
                   </p>
                 </div>
-                <span className="text-[10px] font-mono text-slate-500">Người đại diện TechGear</span>
+                <span className="text-xs text-slate-600 dark:text-zinc-400 shrink-0">
+                  Đại diện TechGear Pro
+                </span>
               </div>
 
               {/* Field 4: Amount */}
-              <div className="p-3.5 rounded-xl border hairline-border bg-surface-elevated/30 flex items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <span className="text-[10px] font-mono uppercase text-slate-500">Số tiền thanh toán</span>
-                  <p className="text-base sm:text-lg font-mono font-extrabold text-emerald-600 dark:text-signal-emerald">
+              <div className="p-3.5 rounded-lg border hairline-border bg-surface-elevated/50 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <span className="text-xs text-slate-600 dark:text-zinc-400 font-medium block">
+                    Số tiền thanh toán
+                  </span>
+                  <p className="text-base sm:text-lg font-mono tabular-nums font-extrabold text-emerald-700 dark:text-emerald-400">
                     {formatVND(order.totalAmount)}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => handleCopy(String(order.totalAmount), 'amount', 'Số tiền thanh toán')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all active:scale-95 border hairline-border ${
+                  onClick={() => handleCopy(String(order.totalAmount), 'amount', 'số tiền thanh toán')}
+                  className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors border hairline-border shrink-0 ${
                     copiedField === 'amount'
-                      ? 'bg-emerald-600 text-white'
-                      : 'hover:bg-slate-100 dark:hover:bg-surface-elevated text-slate-800 dark:text-slate-200'
+                      ? 'bg-emerald-700 text-white border-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:border-emerald-500'
+                      : 'bg-surface-card hover:bg-surface-elevated text-slate-800 dark:text-zinc-200'
                   }`}
                 >
                   {copiedField === 'amount' ? (
                     <>
-                      <Check className="w-3.5 h-3.5" />
+                      <Check className="w-4 h-4" aria-hidden="true" />
                       <span>Đã chép</span>
                     </>
                   ) : (
                     <>
-                      <Copy className="w-3.5 h-3.5" />
+                      <Copy className="w-4 h-4" aria-hidden="true" />
                       <span>Sao chép tiền</span>
                     </>
                   )}
@@ -503,35 +562,35 @@ function PaymentQRContent() {
               </div>
 
               {/* Field 5: Transfer Content (Memo) */}
-              <div className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/5 flex items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <span className="text-[10px] font-mono uppercase text-amber-700 dark:text-amber-300 font-bold">
+              <div className="p-3.5 rounded-lg border border-amber-500/30 bg-amber-500/5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <span className="text-xs text-amber-800 dark:text-amber-300 font-semibold block">
                     Nội dung chuyển khoản (bắt buộc)
                   </span>
-                  <p className="text-base sm:text-lg font-mono font-extrabold text-slate-900 dark:text-white tracking-wider">
+                  <p className="text-base sm:text-lg font-mono tabular-nums font-extrabold text-slate-900 dark:text-zinc-100 tracking-wider break-all">
                     {order.orderCode}
                   </p>
-                  <p className="text-[10px] font-mono text-slate-500">
-                    *Vui lòng giữ nguyên mã đơn hàng làm nội dung để hệ thống tự động đối soát.
+                  <p className="text-xs text-slate-600 dark:text-zinc-400">
+                    Giữ nguyên mã đơn hàng làm nội dung để hệ thống đối soát nhanh chóng.
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => handleCopy(order.orderCode, 'memo', 'Nội dung chuyển khoản')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all active:scale-95 shadow-sm ${
+                  onClick={() => handleCopy(order.orderCode, 'memo', 'nội dung chuyển khoản')}
+                  className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors shadow-sm shrink-0 ${
                     copiedField === 'memo'
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold'
+                      ? 'bg-emerald-700 text-white dark:bg-emerald-500 dark:text-slate-950'
+                      : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
                   }`}
                 >
                   {copiedField === 'memo' ? (
                     <>
-                      <Check className="w-3.5 h-3.5" />
+                      <Check className="w-4 h-4" aria-hidden="true" />
                       <span>Đã chép</span>
                     </>
                   ) : (
                     <>
-                      <Copy className="w-3.5 h-3.5" />
+                      <Copy className="w-4 h-4" aria-hidden="true" />
                       <span>Sao chép nội dung</span>
                     </>
                   )}
@@ -540,19 +599,39 @@ function PaymentQRContent() {
             </div>
 
             {/* Action Buttons */}
-            <div className="pt-2 space-y-2.5">
+            <div className="pt-2 space-y-3">
               {needsPhoneInput && (
                 <div className="space-y-1.5">
-                  <label className="block text-[11px] font-mono font-bold text-slate-700 dark:text-slate-300">
-                    Nhập số điện thoại đặt hàng để xác thực chuyển khoản:
+                  <label
+                    htmlFor="confirm-phone"
+                    className="block text-sm font-semibold text-slate-800 dark:text-zinc-200"
+                  >
+                    Nhập số điện thoại đặt hàng để xác thực chuyển khoản
                   </label>
                   <input
+                    id="confirm-phone"
+                    ref={confirmPhoneInputRef}
                     type="tel"
+                    autoComplete="tel"
                     value={confirmPhone}
-                    onChange={(e) => setConfirmPhone(e.target.value)}
+                    aria-invalid={Boolean(phoneError)}
+                    aria-describedby={phoneError ? 'confirm-phone-error' : undefined}
+                    onChange={(e) => {
+                      setConfirmPhone(e.target.value);
+                      if (phoneError) setPhoneError(null);
+                    }}
                     placeholder="Ví dụ: 0912345678"
-                    className="w-full px-3.5 py-2.5 text-xs rounded-xl bg-slate-50 dark:bg-surface-elevated border hairline-border text-slate-900 dark:text-white font-mono focus:outline-none focus:border-cyan-500"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 text-base sm:text-sm rounded-lg bg-surface-elevated border hairline-border text-slate-900 dark:text-zinc-100 placeholder:text-slate-600 dark:placeholder:text-zinc-400 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400 focus:ring-2 focus:ring-sky-500/20"
                   />
+                  {phoneError && (
+                    <p
+                      id="confirm-phone-error"
+                      role="alert"
+                      className="text-xs font-medium text-rose-700 dark:text-rose-400"
+                    >
+                      {phoneError}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -560,16 +639,16 @@ function PaymentQRContent() {
                 type="button"
                 disabled={isNotifying}
                 onClick={handleNotifyPaid}
-                className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-sm font-mono font-extrabold shadow-lg shadow-emerald-600/20 transition-all active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-50"
+                className="w-full min-h-[44px] py-3 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white dark:bg-emerald-500 dark:hover:bg-emerald-400 dark:text-slate-950 text-sm font-semibold shadow-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 {isNotifying ? (
                   <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <RefreshCw className="w-4 h-4 animate-spin" aria-hidden="true" />
                     <span>Đang gửi thông báo đối soát...</span>
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 className="w-4 h-4" />
+                    <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                     <span>Tôi đã chuyển khoản thành công</span>
                   </>
                 )}
@@ -586,7 +665,7 @@ function PaymentQRContent() {
                     }`
                   )
                 }
-                className="w-full py-2.5 px-4 rounded-xl border hairline-border hover:bg-slate-100 dark:hover:bg-surface-elevated text-xs font-mono text-slate-700 dark:text-slate-300 transition-all text-center block"
+                className="w-full min-h-[44px] py-2.5 px-4 rounded-lg border hairline-border hover:bg-surface-elevated text-sm font-semibold text-slate-700 dark:text-zinc-300 transition-colors text-center"
               >
                 Quay lại kiểm tra đơn hàng
               </button>
@@ -602,11 +681,13 @@ export default function PaymentQRPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-[70vh] flex flex-col items-center justify-center space-y-4 px-4">
-          <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center animate-pulse">
-            <RefreshCw className="w-6 h-6 text-cyan-500 animate-spin" />
+        <div className="min-h-[70vh] flex flex-col items-center justify-center space-y-4 px-4 font-sans">
+          <div className="w-12 h-12 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-center justify-center">
+            <RefreshCw className="w-6 h-6 text-sky-700 dark:text-sky-400 animate-spin" aria-hidden="true" />
           </div>
-          <p className="font-mono text-xs text-slate-500">Đang tải trang thanh toán VietQR...</p>
+          <p className="text-sm text-slate-600 dark:text-zinc-400">
+            Đang tải trang thanh toán VietQR...
+          </p>
         </div>
       }
     >
